@@ -22,6 +22,7 @@ use App\Models\Foundation\Summit\EmailFlows\SummitEmailEventFlowType;
 use App\Models\Foundation\Summit\EmailFlows\SummitEmailFlowType;
 use App\Services\Model\IAttendeeService;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Cache;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use models\exceptions\ValidationException;
 use models\summit\Summit;
@@ -165,6 +166,29 @@ final class AttendeeServiceTest extends TestCase
 
         $this->expectException(ValidationException::class);
         $service->addAttendee(self::$summit, $payload);
+    }
+
+    public function testResynchAttendeesStatusBySummitReleasesLock() {
+        $service = App::make(IAttendeeService::class);
+        $key = sprintf("AttendeeService::resynchAttendeesStatusBySummit::%s", self::$summit->getId());
+
+        $service->resynchAttendeesStatusBySummit(self::$summit->getId());
+
+        $this->assertFalse(Cache::has($key));
+    }
+
+    public function testResynchAttendeesStatusBySummitSkipsWhenLocked() {
+        $service = App::make(IAttendeeService::class);
+        $key = sprintf("AttendeeService::resynchAttendeesStatusBySummit::%s", self::$summit->getId());
+        Cache::add($key, $key);
+
+        try {
+            $service->resynchAttendeesStatusBySummit(self::$summit->getId());
+            // the run that owns the lock must not be released by a skipped one
+            $this->assertTrue(Cache::has($key));
+        } finally {
+            Cache::forget($key);
+        }
     }
 
     public function testSendAllAttendeeTickets() {

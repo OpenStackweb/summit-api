@@ -1036,9 +1036,9 @@ CSV;
     }
 
     /**
-     * badge_prints_count filter maps to SIZE(prt), so the badge/prints joins must be added
-     * for the filter too (not only for the order), otherwise the count query fails with
-     * a DQL semantical error on the undefined prt alias.
+     * The badge_prints_count filter maps to SIZE(b.prints), so it needs only the badge join.
+     * DQL SIZE() takes a collection path, not a joined alias: SIZE(prt) failed the count query
+     * with a semantical error even when the prints join was there.
      */
     public function testGetAllTicketsByBadgePrintsCount()
     {

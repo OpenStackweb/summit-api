@@ -45749,6 +45749,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -45825,6 +45826,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -46087,6 +46089,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]

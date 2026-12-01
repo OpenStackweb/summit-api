@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use models\summit\SummitSponsorshipType;
 use models\utils\IBaseRepository;
 
 /**
@@ -21,5 +22,10 @@ use models\utils\IBaseRepository;
 interface ISummitSponsorshipTypeRepository
     extends IBaseRepository
 {
-
+    /**
+     * Loads every summit tier of a global sponsorship type with a PESSIMISTIC_WRITE lock.
+     * @param int $sponsorship_type_id SponsorshipType id (global type)
+     * @return SummitSponsorshipType[]
+     */
+    public function getAllBySponsorshipTypeExclusiveLock(int $sponsorship_type_id): array;
 }

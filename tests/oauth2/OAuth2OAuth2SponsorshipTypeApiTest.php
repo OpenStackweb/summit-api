@@ -12,11 +12,15 @@
  * limitations under the License.
  **/
 
+use models\summit\SponsorshipType;
+use models\summit\SummitSponsorshipType;
+
 /**
  * Class OAuth2OAuth2SponsorshipTypeApiTest
  */
 final class OAuth2OAuth2SponsorshipTypeApiTest extends ProtectedApiTestCase
 {
+    use InsertSummitTestData;
 
     /**
      * @return mixed
@@ -178,5 +182,69 @@ final class OAuth2OAuth2SponsorshipTypeApiTest extends ProtectedApiTestCase
         $this->assertResponseStatus(204);
         $this->assertTrue(empty($content));
 
+    }
+
+    private function deleteSponsorShipType(int $sponsorship_type_id){
+        $headers = [
+            "HTTP_Authorization" => " Bearer " . $this->access_token,
+            "CONTENT_TYPE"        => "application/json"
+        ];
+
+        return $this->action(
+            "DELETE",
+            "OAuth2SponsorshipTypeApiController@delete",
+            ['id' => $sponsorship_type_id],
+            [],
+            [],
+            [],
+            $headers
+        );
+    }
+
+    public function testDeleteSponsorShipTypeUsedBySponsorsIsRejected(){
+        self::$defaultMember = self::$member;
+        self::insertSummitTestData();
+        try {
+            // the fixture tier on the "Default" type is held by every fixture sponsor
+            $sponsorship_type_id = self::$default_sponsor_ship_type->getId();
+            $tier_id = self::$default_summit_sponsor_type->getId();
+            $sponsors_on_type = count(self::$sponsors);
+            $this->assertGreaterThan(0, $sponsors_on_type);
+
+            $response = $this->deleteSponsorShipType($sponsorship_type_id);
+
+            $this->assertResponseStatus(412);
+            $error_response = json_decode($response->getContent());
+            $this->assertStringContainsString(
+                sprintf("is assigned to %d sponsor(s)", $sponsors_on_type),
+                $error_response->errors[0]
+            );
+
+            self::$em->clear();
+            $this->assertNotNull(self::$em->find(SponsorshipType::class, $sponsorship_type_id));
+            $this->assertNotNull(self::$em->find(SummitSponsorshipType::class, $tier_id));
+        } finally {
+            self::clearSummitTestData();
+        }
+    }
+
+    public function testDeleteSponsorShipTypeWithoutSponsorsDeletesItsTiers(){
+        self::$defaultMember = self::$member;
+        self::insertSummitTestData();
+        try {
+            // the fixture tier on the "Default2" type has no sponsors
+            $sponsorship_type_id = self::$default_sponsor_ship_type2->getId();
+            $tier_id = self::$default_summit_sponsor_type2->getId();
+
+            $this->deleteSponsorShipType($sponsorship_type_id);
+
+            $this->assertResponseStatus(204);
+            self::$em->clear();
+            $this->assertNull(self::$em->find(SponsorshipType::class, $sponsorship_type_id));
+            // Summit_SponsorshipType.SponsorshipTypeID is ON DELETE CASCADE
+            $this->assertNull(self::$em->find(SummitSponsorshipType::class, $tier_id));
+        } finally {
+            self::clearSummitTestData();
+        }
     }
 }

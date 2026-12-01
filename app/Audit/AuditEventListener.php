@@ -71,7 +71,8 @@ class AuditEventListener
                 }
             }
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            // audit logging must never abort the flush it is auditing (e.g. a TypeError inside a formatter)
             Log::error('Audit event listener failed', [
                 'error' => $e->getMessage(),
                 'strategy_class' => get_class($strategy),

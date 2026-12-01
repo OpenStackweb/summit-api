@@ -15,16 +15,22 @@ namespace Tests\OpenTelemetry\Formatters;
  * limitations under the License.
  **/
 
+use App\Audit\AuditContext;
 use App\Audit\AuditEventListener;
+use App\Audit\AuditLogOtlpStrategy;
 use App\Audit\Interfaces\IAuditStrategy;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\Mapping\DefaultNamingStrategy;
 use Doctrine\ORM\Mapping\ManyToManyOwningSideMapping;
 use Doctrine\ORM\Mapping\OneToManyAssociationMapping;
 use Doctrine\ORM\PersistentCollection;
+use Doctrine\ORM\UnitOfWork;
+use Illuminate\Support\Facades\Log;
+use models\oauth2\IResourceServerContext;
 use Tests\TestCase;
 
 class AuditEventListenerTest extends TestCase
@@ -216,5 +222,47 @@ class AuditEventListenerTest extends TestCase
         $this->assertSame($owner, $subject);
         $this->assertSame([10, 11], $payload['deleted_ids']);
         $this->assertSame(IAuditStrategy::EVENT_COLLECTION_MANYTOMANY_DELETE, $eventType);
+    }
+
+    /**
+     * A formatter that hits a PHP Error (e.g. a TypeError from a non-nullable getter)
+     * must be logged and must not abort the flush of the request being audited.
+     */
+    public function testOnFlushLogsAndSwallowsErrorsThrownByTheStrategy(): void
+    {
+        // onFlush is a no-op in the testing environment
+        $this->app['env'] = 'production';
+        config(['opentelemetry.enabled' => true]);
+
+        $this->app->instance(AuditLogOtlpStrategy::class, new class implements IAuditStrategy {
+            public function audit($subject, array $change_set, string $event_type, AuditContext $ctx): void
+            {
+                throw new \TypeError('Return value must be of type SummitSponsorshipType, null returned');
+            }
+        });
+
+        $resource_server_ctx = $this->createMock(IResourceServerContext::class);
+        $resource_server_ctx->method('getCurrentUserId')->willReturn(null);
+        $this->app->instance(IResourceServerContext::class, $resource_server_ctx);
+
+        $uow = $this->createMock(UnitOfWork::class);
+        $uow->method('getScheduledEntityInsertions')->willReturn([]);
+        $uow->method('getScheduledEntityUpdates')->willReturn([]);
+        $uow->method('getScheduledEntityDeletions')->willReturn([new \stdClass()]);
+        $uow->method('getScheduledCollectionDeletions')->willReturn([]);
+        $uow->method('getScheduledCollectionUpdates')->willReturn([]);
+
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->method('getUnitOfWork')->willReturn($uow);
+
+        Log::spy();
+
+        (new AuditEventListener())->onFlush(new OnFlushEventArgs($em));
+
+        Log::shouldHaveReceived('error')
+            ->once()
+            ->with('Audit event listener failed', \Mockery::on(
+                fn(array $context) => str_contains($context['error'], 'null returned')
+            ));
     }
 }

@@ -12919,6 +12919,9 @@
                     "404": {
                         "description": "not found"
                     },
+                    "412": {
+                        "description": "Validation Error: sponsors still hold a summit tier of this type"
+                    },
                     "500": {
                         "description": "Server Error"
                     }
@@ -58475,6 +58478,9 @@
                     },
                     "404": {
                         "description": "Not Found"
+                    },
+                    "412": {
+                        "description": "Validation Error: sponsors still hold this tier"
                     },
                     "500": {
                         "description": "Server Error"

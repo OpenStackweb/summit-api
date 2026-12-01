@@ -17,6 +17,7 @@ use App\Http\Utils\IFileUploader;
 use App\Models\Foundation\Main\IFileConstants;
 use App\Models\Foundation\Summit\Factories\SummitSponsorshipTypeFactory;
 use App\Models\Foundation\Summit\Repositories\ISponsorshipTypeRepository;
+use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipRepository;
 use App\Services\Model\AbstractService;
 use App\Services\Model\ISummitSponsorshipTypeService;
 use Illuminate\Http\UploadedFile;
@@ -47,16 +48,23 @@ implements ISummitSponsorshipTypeService
      */
     private $sponsorship_type_repository;
 
+    /**
+     * @var ISummitSponsorshipRepository
+     */
+    private $sponsorship_repository;
+
     public function __construct
     (
-        ISponsorshipTypeRepository $sponsorship_type_repository,
-        IFileUploader              $file_uploader,
-        ITransactionService        $tx_service
+        ISponsorshipTypeRepository   $sponsorship_type_repository,
+        ISummitSponsorshipRepository $sponsorship_repository,
+        IFileUploader                $file_uploader,
+        ITransactionService          $tx_service
     )
     {
         parent::__construct($tx_service);
         $this->file_uploader = $file_uploader;
         $this->sponsorship_type_repository = $sponsorship_type_repository;
+        $this->sponsorship_repository = $sponsorship_repository;
     }
     /**
      * @param Summit $summit
@@ -159,6 +167,19 @@ implements ISummitSponsorshipTypeService
             $sponsorship_type = $summit->getSummitSponsorshipTypeById($sponsorship_id);
             if(is_null($sponsorship_type))
                 throw new EntityNotFoundException('Summit Sponsorship not found.');
+
+            // SummitSponsorship.TypeID is ON DELETE SET NULL: deleting a tier in use would leave those sponsors without a tier
+            $sponsors_count = $this->sponsorship_repository->countSponsorsByType($sponsorship_type->getId());
+            if($sponsors_count > 0)
+                throw new ValidationException
+                (
+                    sprintf
+                    (
+                        "Tier '%s' is assigned to %d sponsor(s). Reassign or remove it from those sponsors before deleting it.",
+                        $sponsorship_type->getType()->getName(),
+                        $sponsors_count
+                    )
+                );
 
             $summit->removeSponsorshipType($sponsorship_type);
         });

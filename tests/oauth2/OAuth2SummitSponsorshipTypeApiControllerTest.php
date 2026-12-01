@@ -17,6 +17,7 @@ use Illuminate\Http\UploadedFile;
 use Mockery;
 use models\summit\ISponsorshipTypeConstants;
 use models\summit\SponsorshipType;
+use models\summit\SummitSponsorship;
 use models\summit\SummitSponsorshipType;
 
 /**
@@ -240,6 +241,47 @@ final class OAuth2SummitSponsorshipTypeApiControllerTest
         $content = $response->getContent();
         $this->assertResponseStatus(204);
 
+    }
+
+    public function testDeleteTierInUseIsRejected(){
+        // every fixture sponsor gets one sponsorship on the default tier
+        $tier_id = self::$default_summit_sponsor_type->getId();
+        $sponsors_on_tier = count(self::$sponsors);
+        $this->assertGreaterThan(0, $sponsors_on_tier);
+
+        $params = [
+            'id' => self::$summit->getId(),
+            'type_id' => $tier_id,
+        ];
+
+        $headers = [
+            "HTTP_Authorization" => " Bearer " . $this->access_token,
+            "CONTENT_TYPE"        => "application/json"
+        ];
+
+        $response = $this->action(
+            "DELETE",
+            "OAuth2SummitSponsorshipTypeApiController@delete",
+            $params,
+            [],
+            [],
+            [],
+            $headers
+        );
+
+        $this->assertResponseStatus(412);
+        $error_response = json_decode($response->getContent());
+        $this->assertStringContainsString(
+            sprintf("is assigned to %d sponsor(s)", $sponsors_on_tier),
+            $error_response->errors[0]
+        );
+
+        self::$em->clear();
+        $this->assertNotNull(self::$em->find(SummitSponsorshipType::class, $tier_id));
+        $this->assertCount(
+            $sponsors_on_tier,
+            self::$em->getRepository(SummitSponsorship::class)->findBy(['type' => $tier_id])
+        );
     }
 
     public function testGetById(){

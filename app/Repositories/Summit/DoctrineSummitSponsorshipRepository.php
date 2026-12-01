@@ -77,4 +77,16 @@ implements ISummitSponsorshipRepository
     {
        return SummitSponsorship::class;
     }
+
+    /**
+     * @param int $type_id
+     * @return int
+     */
+    public function countSponsorsByType(int $type_id): int
+    {
+        return (int) $this->getEntityManager()
+            ->createQuery('SELECT COUNT(DISTINCT sp.id) FROM ' . SummitSponsorship::class . ' e JOIN e.sponsor sp WHERE e.type = :type_id')
+            ->setParameter('type_id', $type_id)
+            ->getSingleScalarResult();
+    }
 }

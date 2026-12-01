@@ -2,6 +2,11 @@ name: Run Unit Tests On Push
 
 on:
     push:
+        # Branches only. A release tag runs these tests inside release-draft.yml,
+        # so they do not run twice for the same tag.
+        branches:
+            - "**"
+    workflow_call:
 
 jobs:
     unit-tests:

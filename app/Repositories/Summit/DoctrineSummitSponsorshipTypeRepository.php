@@ -13,6 +13,7 @@
  **/
 use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipTypeRepository;
 use App\Repositories\SilverStripeDoctrineRepository;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\QueryBuilder;
 use models\summit\SummitSponsorshipType;
 use utils\Filter;
@@ -70,5 +71,18 @@ final class DoctrineSummitSponsorshipTypeRepository
     protected function getBaseEntity()
     {
         return SummitSponsorshipType::class;
+    }
+
+    /**
+     * @param int $sponsorship_type_id
+     * @return SummitSponsorshipType[]
+     */
+    public function getAllBySponsorshipTypeExclusiveLock(int $sponsorship_type_id): array
+    {
+        return $this->getEntityManager()
+            ->createQuery('SELECT e FROM ' . SummitSponsorshipType::class . ' e WHERE e.type = :sponsorship_type_id')
+            ->setParameter('sponsorship_type_id', $sponsorship_type_id)
+            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
+            ->getResult();
     }
 }

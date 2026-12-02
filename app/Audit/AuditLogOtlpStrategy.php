@@ -91,7 +91,8 @@ class AuditLogOtlpStrategy implements IAuditStrategy
                 job: $job,
             );
             Log::debug("AuditLogOtlpStrategy::audit entry sent to OTEL", ["user_id" => $ctx->userId, "user_email" => $ctx->userEmail]);
-        } catch (\Exception $ex) {
+        } catch (\Throwable $ex) {
+            // contain failures per entity, so the rest of the flush is still audited
             Log::error('OTEL audit logging error: ' . $ex->getMessage(), [
                 'exception' => $ex,
                 'subject_class' => get_class($subject),

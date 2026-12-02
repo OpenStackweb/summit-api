@@ -18,5 +18,15 @@ use models\utils\IBaseRepository;
  */
 interface ISummitSponsorshipRepository extends IBaseRepository
 {
+    /**
+     * @param int $type_id SummitSponsorshipType id (summit tier)
+     * @return int number of distinct sponsors holding a sponsorship on that tier
+     */
+    public function countSponsorsByType(int $type_id): int;
 
+    /**
+     * @param int $sponsorship_type_id SponsorshipType id (global type)
+     * @return int number of distinct sponsors holding a sponsorship on any summit tier of that type
+     */
+    public function countSponsorsBySponsorshipType(int $sponsorship_type_id): int;
 }

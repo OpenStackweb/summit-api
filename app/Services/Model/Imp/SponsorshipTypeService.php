@@ -15,6 +15,8 @@
 use App\Models\Foundation\Main\OrderableChilds;
 use App\Models\Foundation\Summit\Factories\SponsorshipTypeFactory;
 use App\Models\Foundation\Summit\Repositories\ISponsorshipTypeRepository;
+use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipRepository;
+use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipTypeRepository;
 use libs\utils\ITransactionService;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
@@ -35,18 +37,34 @@ final class SponsorshipTypeService
     private $repository;
 
     /**
+     * @var ISummitSponsorshipTypeRepository
+     */
+    private $summit_sponsorship_type_repository;
+
+    /**
+     * @var ISummitSponsorshipRepository
+     */
+    private $summit_sponsorship_repository;
+
+    /**
      * SponsorshipTypeService constructor.
      * @param ISponsorshipTypeRepository $repository
+     * @param ISummitSponsorshipTypeRepository $summit_sponsorship_type_repository
+     * @param ISummitSponsorshipRepository $summit_sponsorship_repository
      * @param ITransactionService $tx_service
      */
     public function __construct
     (
-        ISponsorshipTypeRepository $repository,
-        ITransactionService $tx_service
+        ISponsorshipTypeRepository       $repository,
+        ISummitSponsorshipTypeRepository $summit_sponsorship_type_repository,
+        ISummitSponsorshipRepository     $summit_sponsorship_repository,
+        ITransactionService              $tx_service
     )
     {
         parent::__construct($tx_service);
         $this->repository = $repository;
+        $this->summit_sponsorship_type_repository = $summit_sponsorship_type_repository;
+        $this->summit_sponsorship_repository = $summit_sponsorship_repository;
     }
 
 
@@ -118,13 +136,32 @@ final class SponsorshipTypeService
     /**
      * @param int $sponsorship_type_id
      * @throws EntityNotFoundException
+     * @throws ValidationException
      */
     public function deleteSponsorShipType(int $sponsorship_type_id): void
     {
         $this->tx_service->transaction(function() use($sponsorship_type_id){
-            $sponsorship_type =  $this->repository->getById($sponsorship_type_id);
+            // the lock makes a concurrent tier creation on this type wait for the delete
+            $sponsorship_type =  $this->repository->getByIdExclusiveLock($sponsorship_type_id);
             if(is_null($sponsorship_type))
                 throw new EntityNotFoundException("sponsorship not found");
+
+            // Summit_SponsorshipType.SponsorshipTypeID is ON DELETE CASCADE and SummitSponsorship.TypeID is
+            // ON DELETE SET NULL: deleting a type would delete its tiers in every summit and leave their sponsors
+            // without a tier. Lock those tiers first, so a concurrent assignment of one of them waits for the
+            // delete instead of committing between the count and the delete.
+            $this->summit_sponsorship_type_repository->getAllBySponsorshipTypeExclusiveLock($sponsorship_type_id);
+            $sponsors_count = $this->summit_sponsorship_repository->countSponsorsBySponsorshipType($sponsorship_type_id);
+            if($sponsors_count > 0)
+                throw new ValidationException
+                (
+                    sprintf
+                    (
+                        "Sponsorship type '%s' is assigned to %d sponsor(s) through summit tiers. Reassign or remove it from those sponsors before deleting it.",
+                        $sponsorship_type->getName(),
+                        $sponsors_count
+                    )
+                );
 
             $this->repository->delete($sponsorship_type);
 

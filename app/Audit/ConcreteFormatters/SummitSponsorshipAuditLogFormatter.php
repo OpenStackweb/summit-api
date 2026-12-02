@@ -29,10 +29,10 @@ class SummitSponsorshipAuditLogFormatter extends AbstractAuditLogFormatter
         }
 
         try {
-            $sponsor = $subject->getSponsor();
-            $sponsor_name = $sponsor ? ($sponsor->getName() ?? 'Unknown Sponsor') : 'Unknown Sponsor';
-            $sponsorship_type = $subject->getType();
-            $type_name = $sponsorship_type ? ($sponsorship_type->getName() ?? 'Unknown Type') : 'Unknown Type';
+            $sponsor_name = $subject->getSponsor()?->getCompany()?->getName() ?? 'Unknown Sponsor';
+            // getType() is non-nullable, but TypeID is ON DELETE SET NULL, so check hasType() first
+            $sponsorship_type = $subject->hasType() ? $subject->getType() : null;
+            $type_name = $sponsorship_type?->getType()->getName() ?? 'Unknown Type';
             $id = $subject->getId() ?? 'unknown';
             
             switch ($this->event_type) {
@@ -64,7 +64,7 @@ class SummitSponsorshipAuditLogFormatter extends AbstractAuditLogFormatter
                         $this->getUserInfo()
                     );
             }
-        } catch (\Exception $ex) {
+        } catch (\Throwable $ex) {
             Log::warning("SummitSponsorshipAuditLogFormatter error: " . $ex->getMessage());
         }
 

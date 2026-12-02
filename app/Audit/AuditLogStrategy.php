@@ -118,7 +118,8 @@ class AuditLogStrategy implements IAuditStrategy
             if (!empty($description)) {
                 $logger->createAuditLogEntry($this->em, $entity, $description);
             }
-        } catch (\Exception $ex){
+        } catch (\Throwable $ex){
+            // contain failures per entity, so the rest of the flush is still audited
             Log::warning($ex);
         }
     }

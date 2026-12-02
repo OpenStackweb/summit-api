@@ -22,10 +22,18 @@ use Doctrine\ORM\Query\TokenType;
 class ReviewStatus extends FunctionNode
 {
     public $activityId;
+
+    /**
+     * REVIEW_STATUS is a stored function created by hand on each server, so its return value
+     * carries whatever collation the database default was at that time. Compared as is against
+     * a bound value, a collation other than the connection one makes MySQL fail with error 1267
+     * (Illegal mix of collations). CONVERT gives the result an implicit collation, which takes
+     * precedence over the bound value, so the comparison works whatever the function returns.
+     */
     public function getSql(SqlWalker $sqlWalker): string
     {
         return sprintf(
-            'REVIEW_STATUS(%s)',
+            'CONVERT(REVIEW_STATUS(%s) USING utf8mb4)',
             $sqlWalker->walkArithmeticExpression($this->activityId),
         );
     }

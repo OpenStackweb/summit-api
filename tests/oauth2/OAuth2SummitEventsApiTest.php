@@ -2912,5 +2912,17 @@ CSV;
             ])
         );
         $this->assertResponseStatus(412);
+
+        $response = $this->action(
+            "PUT",
+            "OAuth2SummitEventsApiController@updateEvent",
+            ['id' => self::$summit->getId(), 'event_id' => $event->getId()],
+            [], [], [],
+            $this->getAuthHeaders(),
+            json_encode([
+                'start_date' => null,
+            ])
+        );
+        $this->assertResponseStatus(412);
     }
 }

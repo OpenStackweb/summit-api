@@ -432,4 +432,23 @@ CSV;
             'end_date' => null,
         ]);
     }
+
+    public function testUpdateEventRejectsSingleNullPublishingDateKey()
+    {
+        $service = App::make(ISummitService::class);
+        $event_type = $this->createNonBlackoutEventType();
+        [$start_date, $end_date] = $this->nonConflictingEventWindow();
+
+        $event = $service->addEvent(self::$summit, [
+            'title' => 'Single Null Date Key Test ' . uniqid(),
+            'type_id' => $event_type->getId(),
+            'start_date' => $start_date->getTimestamp(),
+            'end_date' => $end_date->getTimestamp(),
+        ]);
+
+        $this->expectException(ValidationException::class);
+        $service->updateEvent(self::$summit, $event->getId(), [
+            'start_date' => null,
+        ]);
+    }
 }

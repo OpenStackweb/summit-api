@@ -239,8 +239,8 @@ class UpdateAndPublishEventsRequestSchema
                     new OA\Property(property: 'title', type: 'string', description: 'Event title'),
                     new OA\Property(property: 'description', type: 'string', description: 'Event description'),
                     new OA\Property(property: 'location_id', type: 'integer', description: 'Location ID'),
-                    new OA\Property(property: 'start_date', type: 'integer', description: 'Start date (Unix timestamp)'),
-                    new OA\Property(property: 'end_date', type: 'integer', description: 'End date (Unix timestamp)'),
+                    new OA\Property(property: 'start_date', type: 'integer', nullable: true, description: 'Start date (Unix timestamp); set to null with end_date on an unpublished event to clear schedule dates'),
+                    new OA\Property(property: 'end_date', type: 'integer', nullable: true, description: 'End date (Unix timestamp); set to null with start_date on an unpublished event to clear schedule dates'),
                 ]
             ),
             description: 'Array of event objects to update'

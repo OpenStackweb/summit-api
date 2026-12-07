@@ -195,10 +195,10 @@ abstract class AbstractPublishService extends AbstractService
             // set local time from UTC
             $publishable_event->setStartDate($start_datetime);
             $publishable_event->setEndDate($end_datetime);
-        } elseif (!is_null($startDate) || !is_null($endDate)) {
+        } elseif ($hasStartDateKey !== $hasEndDateKey || !is_null($startDate) || !is_null($endDate)) {
             throw new ValidationException("Both start_date and end_date must be provided together.");
-        } elseif ($hasStartDateKey || $hasEndDateKey) {
-            // Caller explicitly passed null for start_date and/or end_date to clear schedule dates.
+        } elseif ($hasStartDateKey && $hasEndDateKey) {
+            // Caller explicitly passed null for both start_date and end_date to clear schedule dates.
             if ($publishable_event instanceof SummitEvent && $publishable_event->isPublished()) {
                 $type = $publishable_event->hasType() ? $publishable_event->getType() : null;
                 if (is_null($type) || $type->isAllowsPublishingDates()) {

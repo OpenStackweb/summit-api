@@ -2541,7 +2541,9 @@ final class OAuth2SummitEventsApiController extends OAuth2ProtectedController
                 [
                     'streaming_url' => $payload['streaming_url'],
                     'streaming_type' => $payload['streaming_type'],
-                ]);
+                ],
+                false // trigger_data_update: this endpoint never emits the schedule UPDATE notice
+            );
 
             return $this->ok(SerializerRegistry::getInstance()->getSerializer($event, $this->getSerializerType())->serialize(
                 SerializerUtils::getExpand(),

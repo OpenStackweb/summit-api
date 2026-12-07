@@ -133,8 +133,8 @@ class AddSummitEventRequestSchema
         new OA\Property(property: 'track_id', type: 'integer', description: 'Track/category ID'),
         new OA\Property(property: 'location_id', type: 'integer', description: 'Location ID'),
         new OA\Property(property: 'created_by_id', type: 'integer', description: 'Created by user ID'),
-        new OA\Property(property: 'start_date', type: 'integer', description: 'Start date (Unix timestamp)'),
-        new OA\Property(property: 'end_date', type: 'integer', description: 'End date (Unix timestamp)'),
+        new OA\Property(property: 'start_date', type: 'integer', nullable: true, description: 'Start date (Unix timestamp); set to null on an unpublished event to clear schedule dates'),
+        new OA\Property(property: 'end_date', type: 'integer', nullable: true, description: 'End date (Unix timestamp); set to null on an unpublished event to clear schedule dates'),
         new OA\Property(property: 'duration', type: 'integer', description: 'Duration in seconds'),
         new OA\Property(
             property: 'tags',

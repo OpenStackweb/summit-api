@@ -2811,4 +2811,106 @@ CSV;
         $this->assertNotNull($found);
         $this->assertEquals($event->getId(), $found->getId());
     }
+
+    public function testUpdateUnpublishedEventClearsPublishingDates()
+    {
+        $start_date = clone(self::$summit->getBeginDate());
+        $end_date = (clone $start_date)->add(new \DateInterval("PT1H"));
+
+        $event = new SummitEvent();
+        $event->setTitle(sprintf("Clear Dates API Event %s", str_random(16)));
+        $event->setAbstract("Clear dates test abstract");
+        $event->setCategory(self::$defaultTrack);
+        $event->setType(self::$defaultEventType);
+        $event->setLocation(self::$mainVenue);
+        self::$summit->addEvent($event);
+        $event->setStartDate($start_date);
+        $event->setEndDate($end_date);
+        self::$em->persist($event);
+        self::$em->flush();
+
+        $expected_duration = $event->getDuration();
+        $this->assertGreaterThan(0, $expected_duration);
+
+        $response = $this->action(
+            "PUT",
+            "OAuth2SummitEventsApiController@updateEvent",
+            ['id' => self::$summit->getId(), 'event_id' => $event->getId()],
+            [], [], [],
+            $this->getAuthHeaders(),
+            json_encode([
+                'start_date' => null,
+                'end_date' => null,
+            ])
+        );
+
+        $this->assertResponseStatus(200);
+        $updated = json_decode($response->getContent(), true);
+        $this->assertNull($updated['start_date']);
+        $this->assertNull($updated['end_date']);
+        $this->assertEquals(self::$mainVenue->getId(), $updated['location_id']);
+        $this->assertEquals($expected_duration, $updated['duration']);
+    }
+
+    public function testUpdatePublishedEventRejectsClearingPublishingDates()
+    {
+        $event = $this->createPublishedEventForOverflow();
+
+        $response = $this->action(
+            "PUT",
+            "OAuth2SummitEventsApiController@updateEvent",
+            ['id' => self::$summit->getId(), 'event_id' => $event->getId()],
+            [], [], [],
+            $this->getAuthHeaders(),
+            json_encode([
+                'start_date' => null,
+                'end_date' => null,
+            ])
+        );
+
+        $this->assertResponseStatus(412);
+    }
+
+    public function testUpdateEventRejectsSingleNonNullDateWithNullPeer()
+    {
+        $start_date = clone(self::$summit->getBeginDate());
+        $end_date = (clone $start_date)->add(new \DateInterval("PT1H"));
+
+        $event = new SummitEvent();
+        $event->setTitle(sprintf("Half Null Dates API Event %s", str_random(16)));
+        $event->setAbstract("Half null dates test abstract");
+        $event->setCategory(self::$defaultTrack);
+        $event->setType(self::$defaultEventType);
+        self::$summit->addEvent($event);
+        $event->setStartDate($start_date);
+        $event->setEndDate($end_date);
+        self::$em->persist($event);
+        self::$em->flush();
+
+        $response = $this->action(
+            "PUT",
+            "OAuth2SummitEventsApiController@updateEvent",
+            ['id' => self::$summit->getId(), 'event_id' => $event->getId()],
+            [], [], [],
+            $this->getAuthHeaders(),
+            json_encode([
+                'start_date' => $start_date->getTimestamp(),
+                'end_date' => null,
+            ])
+        );
+        $this->assertResponseStatus(412);
+
+        $response = $this->action(
+            "PUT",
+            "OAuth2SummitEventsApiController@updateEvent",
+            ['id' => self::$summit->getId(), 'event_id' => $event->getId()],
+            [], [], [],
+            $this->getAuthHeaders(),
+            json_encode([
+                'start_date' => null,
+                'end_date' => $end_date->getTimestamp(),
+            ])
+        );
+        $this->assertResponseStatus(412);
+    }
 }

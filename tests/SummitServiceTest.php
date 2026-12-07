@@ -15,6 +15,7 @@
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Storage;
 use models\exceptions\EntityNotFoundException;
+use models\exceptions\ValidationException;
 use models\summit\ISummitEventType;
 use models\summit\SummitEvent;
 use models\summit\SummitEventType;
@@ -341,5 +342,94 @@ CSV;
             Storage::disk('s3')->exists($path),
             'Known per-row failures must not block the source file deletion'
         );
+    }
+
+    public function testUpdateEventClearsPublishingDatesOnUnpublishedEventPreservingLocationAndDuration()
+    {
+        $service = App::make(ISummitService::class);
+        $event_type = $this->createNonBlackoutEventType();
+        [$start_date, $end_date] = $this->nonConflictingEventWindow();
+        $location_id = self::$mainVenue->getId();
+
+        $event = $service->addEvent(self::$summit, [
+            'title' => 'Clear Dates Unpublished Test ' . uniqid(),
+            'type_id' => $event_type->getId(),
+            'location_id' => $location_id,
+            'start_date' => $start_date->getTimestamp(),
+            'end_date' => $end_date->getTimestamp(),
+        ]);
+        $event_id = $event->getId();
+        $expected_duration = $event->getDuration();
+
+        $this->assertNotNull($event->getStartDate());
+        $this->assertNotNull($event->getEndDate());
+        $this->assertGreaterThan(0, $expected_duration);
+
+        $service->updateEvent(self::$summit, $event_id, [
+            'start_date' => null,
+            'end_date' => null,
+        ]);
+
+        self::$em->clear();
+        $reFetched = self::$em->find(SummitEvent::class, $event_id);
+        $this->assertNotNull($reFetched);
+        $this->assertFalse($reFetched->isPublished());
+        $this->assertNull($reFetched->getStartDate());
+        $this->assertNull($reFetched->getEndDate());
+        $this->assertEquals($location_id, $reFetched->getLocationId());
+        $this->assertEquals($expected_duration, $reFetched->getDuration());
+    }
+
+    public function testUpdateEventRejectsClearingPublishingDatesOnPublishedEvent()
+    {
+        $service = App::make(ISummitService::class);
+        $event_type = $this->createNonBlackoutEventType();
+        [$start_date, $end_date] = $this->nonConflictingEventWindow();
+
+        $event = $service->addEvent(self::$summit, [
+            'title' => 'Clear Dates Published Test ' . uniqid(),
+            'type_id' => $event_type->getId(),
+            'start_date' => $start_date->getTimestamp(),
+            'end_date' => $end_date->getTimestamp(),
+        ]);
+        $event_id = $event->getId();
+        $service->publishEvent(self::$summit, $event_id, []);
+
+        try {
+            $service->updateEvent(self::$summit, $event_id, [
+                'start_date' => null,
+                'end_date' => null,
+            ]);
+            $this->fail('Expected ValidationException was not thrown');
+        } catch (ValidationException $ex) {
+            $this->assertStringContainsString('Unpublish it first', $ex->getMessage());
+        }
+
+        self::$em->clear();
+        $reFetched = self::$em->find(SummitEvent::class, $event_id);
+        $this->assertNotNull($reFetched);
+        $this->assertTrue($reFetched->isPublished());
+        $this->assertNotNull($reFetched->getStartDate());
+        $this->assertNotNull($reFetched->getEndDate());
+    }
+
+    public function testUpdateEventRejectsHalfNullPublishingDates()
+    {
+        $service = App::make(ISummitService::class);
+        $event_type = $this->createNonBlackoutEventType();
+        [$start_date, $end_date] = $this->nonConflictingEventWindow();
+
+        $event = $service->addEvent(self::$summit, [
+            'title' => 'Half Null Dates Test ' . uniqid(),
+            'type_id' => $event_type->getId(),
+            'start_date' => $start_date->getTimestamp(),
+            'end_date' => $end_date->getTimestamp(),
+        ]);
+
+        $this->expectException(ValidationException::class);
+        $service->updateEvent(self::$summit, $event->getId(), [
+            'start_date' => $start_date->getTimestamp(),
+            'end_date' => null,
+        ]);
     }
 }

@@ -38,6 +38,14 @@ trait ScheduleEntity
         $this->skip_data_update = true;
     }
 
+    /**
+     * Undoes a previous skipDateUpdate() call, so the next Doctrine update of this
+     * entity dispatches its lifecycle UPDATE event again.
+     */
+    public function resetSkipDataUpdate():void{
+        $this->skip_data_update = false;
+    }
+
     public function shouldSkipDataUpdate():bool{
         return $this->skip_data_update;
     }

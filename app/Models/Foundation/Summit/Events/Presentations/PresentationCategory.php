@@ -904,7 +904,10 @@ SQL;
     }
 
     public function clearAllowedAccessLevels():void{
-        $this->allowed_access_levels->clear();
+        // removeElement (not clear) marks the collection dirty so ScheduleEntity::updated still fires
+        foreach ($this->allowed_access_levels->toArray() as $access_level) {
+            $this->allowed_access_levels->removeElement($access_level);
+        }
     }
 
     /**

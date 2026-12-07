@@ -1892,7 +1892,10 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
 
     public function clearAllowedTicketTypes()
     {
-        $this->allowed_ticket_types->clear();
+        // removeElement (not clear) marks the collection dirty so ScheduleEntity::updated still fires
+        foreach ($this->allowed_ticket_types->toArray() as $ticket_type) {
+            $this->allowed_ticket_types->removeElement($ticket_type);
+        }
     }
 
     public function isPublic(): bool

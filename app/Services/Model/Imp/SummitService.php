@@ -770,7 +770,12 @@ final class SummitService
                 SummitEventFactory::populate($summit, $event, $data);
             }
 
-            if(!$trigger_data_update){
+            // the caller decides if the UPDATE notice is emitted: populate() can flag the
+            // entity as skipped (streaming_url, occupancy setters) even when nothing changed.
+            if($trigger_data_update){
+                $event->resetSkipDataUpdate();
+            }
+            else{
                 $event->skipDateUpdate();
             }
             $created_by = null;

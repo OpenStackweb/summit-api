@@ -121,6 +121,23 @@ final class OAuth2ScheduleUpdateNoticeApiTest extends ProtectedApiTestCase
         $this->assertUpdateDispatched('SummitEvent', $event_id);
     }
 
+    public function testRoomOccupancyStepDoesNotEmitUpdate(): void
+    {
+        $event = $this->createUnpublishedSession();
+        $event_id = $event->getId();
+
+        Queue::fake();
+
+        // what Show Admin's Room Occupancy page sends on a +/- step
+        $this->putSession($event, [
+            'id' => $event_id,
+            'occupancy' => SummitEvent::Occupancy50_Percent,
+        ]);
+        $this->assertResponseStatus(200);
+
+        $this->assertCount(0, $this->updateJobsFor('SummitEvent', $event_id), 'an occupancy step must keep not emitting the UPDATE notice');
+    }
+
     public function testUpdateEventLiveInfoDoesNotEmitUpdate(): void
     {
         $event = $this->createUnpublishedSession();

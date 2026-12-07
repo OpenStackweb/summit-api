@@ -129,6 +129,13 @@ final class SummitService
     extends AbstractPublishService implements ISummitService
 {
     /**
+     * Payload keys of the live-ops saves (Show Admin's Room Occupancy steps send only
+     * {id, occupancy}). A save that carries nothing else keeps the skip the setters set,
+     * so it does not emit the schedule UPDATE notice (see SummitEvent::setOccupancy).
+     */
+    private const LiveOpsEventFields = ['id', 'occupancy', 'streaming_url', 'streaming_type'];
+
+    /**
      * @var ISummitEventRepository
      */
     private $event_repository;
@@ -772,8 +779,10 @@ final class SummitService
 
             // the caller decides if the UPDATE notice is emitted: populate() can flag the
             // entity as skipped (streaming_url, occupancy setters) even when nothing changed.
+            // A live-ops only save (e.g. a Room Occupancy step) keeps that skip.
             if($trigger_data_update){
-                $event->resetSkipDataUpdate();
+                if (count(array_diff(array_keys($data), self::LiveOpsEventFields)) > 0)
+                    $event->resetSkipDataUpdate();
             }
             else{
                 $event->skipDateUpdate();

@@ -65,7 +65,10 @@ final class S3UploadFileReader implements IUploadFileReader
 
     public function withLocalCopy(callable $fn): mixed
     {
-        $copy = $this->createCopyFile();
+        $directory = $this->createCopyDirectory();
+        // The name keeps the extension of the stored file: a qpdf that AppArmor confines
+        // opens only *.pdf paths.
+        $copy = $directory . '/copy' . (preg_match('/\.[A-Za-z0-9]{1,10}$/', $this->key, $match) ? $match[0] : '');
         try {
             try {
                 $this->client->getObject([
@@ -86,33 +89,25 @@ final class S3UploadFileReader implements IUploadFileReader
             return $fn($copy);
         } finally {
             @unlink($copy);
+            @rmdir($directory);
         }
     }
 
     /**
-     * Creates the empty file of the local copy under a name no other user of the temp
-     * directory can know first. The name keeps the extension of the stored file: a qpdf
-     * that AppArmor confines opens only *.pdf paths.
+     * Creates the directory of the local copy. Mode 0700 from the start and a random name:
+     * no other user of the temp directory can take the name first or open the copy.
      * @return string
      * @throws UploadIntegrityCheckFailed
      */
-    private function createCopyFile(): string
+    private function createCopyDirectory(): string
     {
-        $extension = preg_match('/\.[A-Za-z0-9]{1,10}$/', $this->key, $match) ? $match[0] : '';
         for ($attempt = 0; $attempt < 3; $attempt++) {
-            $path = sprintf('%s/upload_integrity_%s%s', sys_get_temp_dir(), bin2hex(random_bytes(8)), $extension);
-            // x: fails when the name exists, and does not follow a link
-            $handle = @fopen($path, 'x');
-            if ($handle !== false) {
-                fclose($handle);
-                // private before the download writes to it
-                if (!@chmod($path, 0600)) {
-                    @unlink($path);
-                    break;
-                }
-                return $path;
+            $directory = sprintf('%s/upload_integrity_%s', sys_get_temp_dir(), bin2hex(random_bytes(8)));
+            // mkdir fails when the name exists, and a link there is not followed
+            if (@mkdir($directory, 0700)) {
+                return $directory;
             }
         }
-        throw new UploadIntegrityCheckFailed("could not create a temp file");
+        throw new UploadIntegrityCheckFailed("could not create a temp directory");
     }
 }

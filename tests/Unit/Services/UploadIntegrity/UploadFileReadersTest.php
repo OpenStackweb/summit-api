@@ -220,15 +220,16 @@ class UploadFileReadersTest extends TestCase
         $this->assertSame(20, $this->history[0]['options']['timeout']);
     }
 
-    public function testS3ReaderGivesTheLocalCopyTheExtensionOfTheStoredFile(): void
+    public function testS3ReaderKeepsTheLocalCopyInAPrivateDirectoryUnderTheExtensionOfTheStoredFile(): void
     {
         $before = glob(sys_get_temp_dir() . '/upload_integrity_*');
         $reader = $this->s3Reader([new Response(200, [], self::bytes(64))], 64);
 
-        [$copy, $mode] = $reader->withLocalCopy(fn(string $copy): array => [$copy, fileperms($copy) & 0777]);
+        [$copy, $directoryMode] = $reader->withLocalCopy(fn(string $copy): array => [$copy, fileperms(dirname($copy)) & 0777]);
 
         $this->assertStringEndsWith('.pptx', $copy);
-        $this->assertSame(0600, $mode);
+        $this->assertSame(0700, $directoryMode);
+        $this->assertDirectoryDoesNotExist(dirname($copy));
         $this->assertSame($before, glob(sys_get_temp_dir() . '/upload_integrity_*'));
     }
 

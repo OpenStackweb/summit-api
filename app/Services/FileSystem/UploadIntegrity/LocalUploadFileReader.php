@@ -11,6 +11,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use Throwable;
 
 /**
  * Class LocalUploadFileReader
@@ -36,9 +37,9 @@ final class LocalUploadFileReader implements IUploadFileReader
         if ($handle === false) {
             throw new UploadIntegrityCheckFailed("could not open the local file");
         }
+        $length = $end - $start + 1;
+        $data = '';
         try {
-            $length = $end - $start + 1;
-            $data = '';
             if (fseek($handle, $start) === 0) {
                 while (strlen($data) < $length) {
                     $chunk = fread($handle, $length - strlen($data));
@@ -48,8 +49,11 @@ final class LocalUploadFileReader implements IUploadFileReader
                     $data .= $chunk;
                 }
             }
+        } catch (Throwable $ex) {
+            // the app turns a PHP warning into an ErrorException
+            throw new UploadIntegrityCheckFailed(sprintf("local read failed: %s", $ex->getMessage()), 0, $ex);
         } finally {
-            fclose($handle);
+            @fclose($handle);
         }
         if (strlen($data) !== $length) {
             throw new UploadIntegrityCheckFailed(sprintf("read %d of %d bytes at offset %d", strlen($data), $length, $start));

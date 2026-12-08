@@ -65,7 +65,8 @@ final class S3UploadFileReader implements IUploadFileReader
 
     public function withLocalCopy(callable $fn): mixed
     {
-        $copy = tempnam(sys_get_temp_dir(), 'upload_integrity_');
+        // suppressed: a warning thrown here would lose the path of a file already created
+        $copy = @tempnam(sys_get_temp_dir(), 'upload_integrity_');
         if ($copy === false) {
             throw new UploadIntegrityCheckFailed("could not create a temp file");
         }
@@ -78,11 +79,11 @@ final class S3UploadFileReader implements IUploadFileReader
                     '@http' => ['connect_timeout' => $this->downloadConnectTimeout, 'timeout' => $this->downloadTimeout],
                     '@retries' => 0,
                 ]);
+                clearstatcache(true, $copy);
+                $downloaded = filesize($copy);
             } catch (Throwable $ex) {
                 throw new UploadIntegrityCheckFailed(sprintf("download failed: %s", $ex->getMessage()), 0, $ex);
             }
-            clearstatcache(true, $copy);
-            $downloaded = filesize($copy);
             if ($downloaded !== $this->size) {
                 throw new UploadIntegrityCheckFailed(sprintf("downloaded %d of %d bytes", (int)$downloaded, $this->size));
             }

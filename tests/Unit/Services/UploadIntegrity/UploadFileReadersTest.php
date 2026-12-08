@@ -17,6 +17,7 @@ use App\Services\FileSystem\UploadIntegrity\S3UploadFileReader;
 use App\Services\FileSystem\UploadIntegrity\UploadIntegrityCheckFailed;
 use Aws\Handler\Guzzle\GuzzleHandler;
 use Aws\S3\S3Client;
+use ErrorException;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -118,6 +119,30 @@ class UploadFileReadersTest extends TestCase
 
         $this->expectException(UploadIntegrityCheckFailed::class);
         $reader->read(0, 7);
+    }
+
+    public function testLocalReaderFailsAsACheckFailureWhenPhpWarningsAreThrown(): void
+    {
+        // The app turns PHP warnings and notices into ErrorException (HandleExceptions).
+        // A directory opens, then every read raises a notice.
+        $reader = new LocalUploadFileReader($this->dir, 256);
+        $reporting = error_reporting(E_ALL);
+        set_error_handler(function (int $level, string $message, string $file, int $line): bool {
+            if (error_reporting() & $level) {
+                throw new ErrorException($message, 0, $level, $file, $line);
+            }
+            return false;
+        });
+
+        try {
+            $reader->read(0, 7);
+            $this->fail('a directory must not return bytes');
+        } catch (UploadIntegrityCheckFailed $ex) {
+            $this->assertInstanceOf(ErrorException::class, $ex->getPrevious());
+        } finally {
+            restore_error_handler();
+            error_reporting($reporting);
+        }
     }
 
     public function testLocalReaderPassesItsOwnFileAsTheLocalCopyAndKeepsIt(): void

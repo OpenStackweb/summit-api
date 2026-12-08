@@ -148,6 +148,7 @@ abstract class AbstractPublishService extends AbstractService
         $hasEndDateKey = array_key_exists('end_date', $data);
         $startDate = $data['start_date'] ?? null;
         $endDate = $data['end_date'] ?? null;
+        $hasExplicitNull = ($hasStartDateKey && is_null($startDate)) || ($hasEndDateKey && is_null($endDate));
 
         if (!is_null($startDate) && !is_null($endDate)) {
 
@@ -195,9 +196,10 @@ abstract class AbstractPublishService extends AbstractService
             // set local time from UTC
             $publishable_event->setStartDate($start_datetime);
             $publishable_event->setEndDate($end_datetime);
-        } elseif ($hasStartDateKey !== $hasEndDateKey || !is_null($startDate) || !is_null($endDate)) {
-            throw new ValidationException("Both start_date and end_date must be provided together.");
-        } elseif ($hasStartDateKey && $hasEndDateKey) {
+        } elseif ($hasExplicitNull) {
+            if (!($hasStartDateKey && $hasEndDateKey && is_null($startDate) && is_null($endDate))) {
+                throw new ValidationException("Both start_date and end_date must be set to null to clear publishing dates.");
+            }
             // Caller explicitly passed null for both start_date and end_date to clear schedule dates.
             if ($publishable_event instanceof SummitEvent && $publishable_event->isPublished()) {
                 $type = $publishable_event->hasType() ? $publishable_event->getType() : null;

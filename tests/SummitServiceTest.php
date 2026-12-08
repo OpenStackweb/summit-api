@@ -427,6 +427,7 @@ CSV;
         ]);
 
         $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Both start_date and end_date must be set to null to clear publishing dates.');
         $service->updateEvent(self::$summit, $event->getId(), [
             'start_date' => $start_date->getTimestamp(),
             'end_date' => null,
@@ -447,8 +448,44 @@ CSV;
         ]);
 
         $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Both start_date and end_date must be set to null to clear publishing dates.');
         $service->updateEvent(self::$summit, $event->getId(), [
             'start_date' => null,
         ]);
+    }
+
+    public function testSingleNonNullPublishingDateRemainsBackwardCompatible()
+    {
+        $service = App::make(ISummitService::class);
+        $event_type = $this->createNonBlackoutEventType();
+        [$start_date, $end_date] = $this->nonConflictingEventWindow();
+
+        $created = $service->addEvent(self::$summit, [
+            'title' => 'Single Non Null Date Add Test ' . uniqid(),
+            'type_id' => $event_type->getId(),
+            'start_date' => $start_date->getTimestamp(),
+        ]);
+        $this->assertNull($created->getStartDate());
+        $this->assertNull($created->getEndDate());
+
+        $scheduled = $service->addEvent(self::$summit, [
+            'title' => 'Single Non Null Date Update Test ' . uniqid(),
+            'type_id' => $event_type->getId(),
+            'start_date' => $start_date->getTimestamp(),
+            'end_date' => $end_date->getTimestamp(),
+        ]);
+        $original_start = $scheduled->getStartDate()->getTimestamp();
+        $original_end = $scheduled->getEndDate()->getTimestamp();
+
+        $service->updateEvent(self::$summit, $scheduled->getId(), [
+            'start_date' => $start_date->getTimestamp(),
+        ]);
+
+        self::$em->clear();
+        $reFetched = self::$em->find(SummitEvent::class, $scheduled->getId());
+        $this->assertNotNull($reFetched->getStartDate());
+        $this->assertNotNull($reFetched->getEndDate());
+        $this->assertEquals($original_start, $reFetched->getStartDate()->getTimestamp());
+        $this->assertEquals($original_end, $reFetched->getEndDate()->getTimestamp());
     }
 }

@@ -224,6 +224,21 @@ class PptxIntegrityStrategyTest extends TestCase
         $this->assertSame(PptxIntegrityStrategy::ReasonIncomplete, self::check($damaged));
     }
 
+    public function testAnEntryEncryptedByAZipToolIsRejectedAsProtected(): void
+    {
+        // ECMA-376 Part 2: a package does not use the encryption of the ZIP specification.
+        $entries = self::DECK + ['ppt/media/image1.bin' => 'image'];
+        $deck = ZipFixtureBuilder::build($entries);
+        $record = ZipFixtureBuilder::readEndRecord($deck)['offset'];
+
+        foreach (array_keys($entries) as $name) {
+            // bit 0 of the general purpose flag of this record alone
+            $encrypted = substr_replace($deck, pack('v', 1), $record + 8, 2);
+            $this->assertSame(PptxIntegrityStrategy::ReasonProtected, self::check($encrypted), $name);
+            $record += 46 + strlen($name);
+        }
+    }
+
     public function testAnEntryCountThatDiffersFromTheDirectoryIsRejectedAsIncomplete(): void
     {
         $deck = ZipFixtureBuilder::build(self::DECK);

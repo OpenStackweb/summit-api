@@ -33,6 +33,8 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
     // the tail. More reads than that come from false end records.
     const MaxExtraReads = 4;
 
+    // bit 0 of the general purpose flag of an entry
+    private const EncryptedFlag = 0x0001;
     private const OleMagic = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
     private const LocalHeader = "PK\x03\x04";
     private const CentralHeader = "PK\x01\x02";
@@ -172,8 +174,9 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
      * deck entries is still a damaged archive.
      * @param string $directory
      * @param int $entries the number of entries the end record states
-     * @return string|null null when each record is whole, their number is the stated one and
-     * the directory lists [Content_Types].xml at the root and an entry under ppt/, else the reason
+     * @return string|null null when each record is whole, none is encrypted, their number is
+     * the stated one and the directory lists [Content_Types].xml at the root and an entry
+     * under ppt/, else the reason
      */
     private function checkDirectory(string $directory, int $entries): ?string
     {
@@ -199,6 +202,12 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             if ($next > $length) {
                 // the directory ends inside this record
                 return self::ReasonIncomplete;
+            }
+            if (unpack('v', $directory, $position + 8)[1] & self::EncryptedFlag) {
+                // Encrypted by a zip tool. ECMA-376 Part 2: a package does not use the
+                // encryption of the ZIP specification, and no one opens the entry without
+                // its password.
+                return self::ReasonProtected;
             }
             $name = substr($directory, $position + 46, $entry['name']);
             if ($name === '[Content_Types].xml') {

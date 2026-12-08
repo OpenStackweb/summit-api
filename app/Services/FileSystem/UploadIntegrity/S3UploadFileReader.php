@@ -70,6 +70,15 @@ final class S3UploadFileReader implements IUploadFileReader
         if ($copy === false) {
             throw new UploadIntegrityCheckFailed("could not create a temp file");
         }
+        // The copy keeps the extension of the stored file: a qpdf that AppArmor confines
+        // opens only *.pdf paths.
+        if (preg_match('/\.[A-Za-z0-9]{1,10}$/', $this->key, $extension)) {
+            if (!@rename($copy, $copy . $extension[0])) {
+                @unlink($copy);
+                throw new UploadIntegrityCheckFailed("could not name the temp file");
+            }
+            $copy .= $extension[0];
+        }
         try {
             try {
                 $this->client->getObject([

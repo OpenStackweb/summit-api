@@ -88,7 +88,7 @@ class UploadIntegrityValidatorTest extends TestCase
 
     private function multipartUpload(string $content, string $filename): FileUploadInfo
     {
-        $path = $this->dir . '/php-upload';
+        $path = $this->dir . '/php-upload.pdf';
         file_put_contents($path, $content);
         $request = LaravelRequest::create('/', 'POST', [], [], ['file' => new UploadedFile($path, $filename, null, null, true)]);
         return FileUploadInfo::build($request, []);

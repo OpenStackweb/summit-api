@@ -18,6 +18,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Class PptxIntegrityStrategyTest
+ * fixtures/plain.pptx is a one-slide deck written by python-pptx 1.0.2. fixtures/locked.pptx
+ * is that deck encrypted by msoffcrypto-tool 6.1.0 with the password "fixture-password".
+ * ZipFixtureBuilder makes every other archive.
  * @package Tests\Unit\Services\UploadIntegrity
  */
 class PptxIntegrityStrategyTest extends TestCase

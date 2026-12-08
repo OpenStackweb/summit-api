@@ -21,6 +21,10 @@ use PHPUnit\Framework\TestCase;
  * Class PdfIntegrityStrategyTest
  * The fixtures with a real verdict run the installed qpdf. The truncated fixtures never
  * reach it: what qpdf answers for a truncated file depends on its version.
+ * pikepdf 10.18.4 wrote the fixtures. plain.pdf has 3 pages. locked.pdf has the user password
+ * "fixture-user" and the owner password "fixture-owner" (AES-256). owner-only.pdf has that
+ * owner password and no user password. truncated-classic.pdf is the first half of plain.pdf.
+ * truncated-linearized.pdf is the first half of a 40-page linearized file.
  * @package Tests\Unit\Services\UploadIntegrity
  */
 class PdfIntegrityStrategyTest extends TestCase

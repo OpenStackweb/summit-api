@@ -211,7 +211,17 @@ class PptxIntegrityStrategyTest extends TestCase
         $firstEntry = 46 + strlen('[Content_Types].xml');
         $cut = ZipFixtureBuilder::withEndRecord($deck, $end['entries'], $firstEntry + 46 + 4, $end['offset']);
 
-        $this->assertSame(PptxIntegrityStrategy::ReasonNotValid, self::check($cut));
+        $this->assertSame(PptxIntegrityStrategy::ReasonIncomplete, self::check($cut));
+    }
+
+    public function testADamagedRecordAfterTheDeckEntriesIsRejectedAsIncomplete(): void
+    {
+        $deck = ZipFixtureBuilder::build(self::DECK + ['ppt/slides/slide1.xml' => '<p:sld/>']);
+        $end = ZipFixtureBuilder::readEndRecord($deck);
+        $thirdRecord = $end['offset'] + 46 + strlen('[Content_Types].xml') + 46 + strlen('ppt/presentation.xml');
+        $damaged = substr_replace($deck, 'XXXX', $thirdRecord, 4);
+
+        $this->assertSame(PptxIntegrityStrategy::ReasonIncomplete, self::check($damaged));
     }
 
     public function testCentralEntriesWithExtraFieldsAndCommentsPass(): void

@@ -76,7 +76,7 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
         if (is_null($directory)) {
             return self::ReasonIncomplete;
         }
-        return $this->hasDeckEntries($directory) ? null : self::ReasonNotValid;
+        return $this->checkDirectory($directory);
     }
 
     /**
@@ -166,21 +166,27 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
     }
 
     /**
+     * Reads every record of the directory, as zip readers do: a damaged record after the
+     * deck entries is still a damaged archive.
      * @param string $directory
-     * @return bool true when the directory lists [Content_Types].xml at the root and an entry under ppt/
+     * @return string|null null when each record is whole and the directory lists
+     * [Content_Types].xml at the root and an entry under ppt/, else the reason
      */
-    private function hasDeckEntries(string $directory): bool
+    private function checkDirectory(string $directory): ?string
     {
         $hasContentTypes = false;
         $hasPptEntry = false;
         $length = strlen($directory);
         $position = 0;
-        while ($position + 46 <= $length && substr_compare($directory, self::CentralHeader, $position, 4) === 0) {
+        while ($position < $length) {
+            if ($position + 46 > $length || substr_compare($directory, self::CentralHeader, $position, 4) !== 0) {
+                return self::ReasonIncomplete;
+            }
             $entry = unpack('vname/vextra/vcomment', $directory, $position + 28);
             $next = $position + 46 + $entry['name'] + $entry['extra'] + $entry['comment'];
             if ($next > $length) {
-                // the directory ends inside this entry
-                break;
+                // the directory ends inside this record
+                return self::ReasonIncomplete;
             }
             $name = substr($directory, $position + 46, $entry['name']);
             if ($name === '[Content_Types].xml') {
@@ -188,11 +194,8 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             } elseif (strncasecmp($name, 'ppt/', 4) === 0) {
                 $hasPptEntry = true;
             }
-            if ($hasContentTypes && $hasPptEntry) {
-                return true;
-            }
             $position = $next;
         }
-        return false;
+        return $hasContentTypes && $hasPptEntry ? null : self::ReasonNotValid;
     }
 }

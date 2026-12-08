@@ -205,8 +205,8 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             }
             if (unpack('v', $directory, $position + 8)[1] & self::EncryptedFlag) {
                 // Encrypted by a zip tool. ECMA-376 Part 2: a package does not use the
-                // encryption of the ZIP specification, and no one opens the entry without
-                // its password.
+                // encryption of the ZIP specification, and the entry cannot be read without
+                // its password or certificate.
                 return self::ReasonProtected;
             }
             $name = substr($directory, $position + 46, $entry['name']);

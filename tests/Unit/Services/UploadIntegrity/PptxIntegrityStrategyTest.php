@@ -183,6 +183,50 @@ class PptxIntegrityStrategyTest extends TestCase
         $this->assertSame(PptxIntegrityStrategy::ReasonNotValid, self::check($zip));
     }
 
+    public function testAClassicArchiveWithTheLargestEntryCountIsNotTakenForZip64(): void
+    {
+        // 65,535 entries fit a classic end record, and the same number is the ZIP64
+        // placeholder. With no ZIP64 locator the number is the count. The directory is
+        // over 1 MiB, so the check cannot finish, and that is not a reject.
+        $entries = self::DECK;
+        for ($i = count($entries); $i < 65535; $i++) {
+            $entries[sprintf('ppt/s/%05d.xml', $i)] = '';
+        }
+        $deck = ZipFixtureBuilder::build($entries);
+        $this->assertSame(65535, ZipFixtureBuilder::readEndRecord($deck)['entries']);
+
+        $this->expectException(UploadIntegrityCheckFailed::class);
+        $this->expectExceptionMessage('larger than 1 MiB');
+        self::check($deck);
+    }
+
+    public function testADirectoryCutInsideAnEntryNameIsRejected(): void
+    {
+        // The stated directory size ends 4 bytes into the name of the second entry: "ppt/".
+        $deck = ZipFixtureBuilder::build(self::DECK);
+        $end = ZipFixtureBuilder::readEndRecord($deck);
+        $firstEntry = 46 + strlen('[Content_Types].xml');
+        $cut = ZipFixtureBuilder::withEndRecord($deck, $end['entries'], $firstEntry + 46 + 4, $end['offset']);
+
+        $this->assertSame(PptxIntegrityStrategy::ReasonNotValid, self::check($cut));
+    }
+
+    public function testCentralEntriesWithExtraFieldsAndCommentsPass(): void
+    {
+        $deck = ZipFixtureBuilder::build(
+            ['docProps/app.xml' => '<Properties/>'] + self::DECK,
+            entryExtra: pack('vv', 0xCAFE, 6) . 'PK' . "\x01\x02" . 'xx',
+            entryComment: 'a comment',
+        );
+
+        $this->assertNull(self::check($deck));
+    }
+
+    public function testAnUpperCasePptFolderPasses(): void
+    {
+        $this->assertNull(self::check(ZipFixtureBuilder::build(['[Content_Types].xml' => '<Types/>', 'PPT/presentation.xml' => '<p:presentation/>'])));
+    }
+
     public function testADeckWithDataDescriptorsPasses(): void
     {
         $this->assertNull(self::check(ZipFixtureBuilder::build(self::DECK, dataDescriptors: true)));

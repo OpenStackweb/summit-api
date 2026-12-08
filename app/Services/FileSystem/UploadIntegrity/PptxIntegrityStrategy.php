@@ -103,14 +103,16 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
                 continue;
             }
             $limit = $record;
-            $isZip64 = in_array(0xFFFF, [$end['disk'], $end['directoryDisk'], $end['diskEntries'], $end['entries']], true)
+            $hasPlaceholder = in_array(0xFFFF, [$end['disk'], $end['directoryDisk'], $end['diskEntries'], $end['entries']], true)
                 || in_array(0xFFFFFFFF, [$end['directorySize'], $end['directoryOffset']], true);
-            if ($isZip64) {
-                $end = $this->readZip64EndRecord($record, $bytesAt);
-                if (is_null($end)) {
-                    continue;
+            if ($hasPlaceholder) {
+                // The largest value of a field is also a real value: 65,535 entries fit a
+                // classic record. It is a placeholder only when a ZIP64 record is there.
+                $zip64 = $this->readZip64EndRecord($record, $bytesAt);
+                if (!is_null($zip64)) {
+                    $end = $zip64;
+                    $limit = $zip64['recordOffset'];
                 }
-                $limit = $end['recordOffset'];
             }
             if ($end['disk'] !== 0 || $end['directoryDisk'] !== 0 || $end['diskEntries'] !== $end['entries']) {
                 continue;
@@ -175,6 +177,11 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
         $position = 0;
         while ($position + 46 <= $length && substr_compare($directory, self::CentralHeader, $position, 4) === 0) {
             $entry = unpack('vname/vextra/vcomment', $directory, $position + 28);
+            $next = $position + 46 + $entry['name'] + $entry['extra'] + $entry['comment'];
+            if ($next > $length) {
+                // the directory ends inside this entry
+                break;
+            }
             $name = substr($directory, $position + 46, $entry['name']);
             if ($name === '[Content_Types].xml') {
                 $hasContentTypes = true;
@@ -184,7 +191,7 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             if ($hasContentTypes && $hasPptEntry) {
                 return true;
             }
-            $position += 46 + $entry['name'] + $entry['extra'] + $entry['comment'];
+            $position = $next;
         }
         return false;
     }

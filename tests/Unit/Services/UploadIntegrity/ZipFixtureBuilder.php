@@ -26,6 +26,8 @@ final class ZipFixtureBuilder
      * @param bool $zip64 write a ZIP64 end record and locator, with placeholders in the classic record
      * @param string $zip64Extra extensible data of the ZIP64 end record
      * @param bool $dataDescriptors write sizes and CRC after the data of each entry
+     * @param string $entryExtra extra field of each central directory entry
+     * @param string $entryComment comment of each central directory entry
      * @return string
      */
     public static function build(
@@ -34,6 +36,8 @@ final class ZipFixtureBuilder
         bool $zip64 = false,
         string $zip64Extra = '',
         bool $dataDescriptors = false,
+        string $entryExtra = '',
+        string $entryComment = '',
     ): string {
         $flags = $dataDescriptors ? 0x0008 : 0;
         $body = '';
@@ -56,8 +60,8 @@ final class ZipFixtureBuilder
             }
             $directory .= "PK\x01\x02" . pack(
                 'vvvvvvVVVvvvvvVV',
-                20, 20, $flags, 0, 0, 0x21, $crc, $size, $size, strlen($name), 0, 0, 0, 0, 0, $offset
-            ) . $name;
+                20, 20, $flags, 0, 0, 0x21, $crc, $size, $size, strlen($name), strlen($entryExtra), strlen($entryComment), 0, 0, 0, $offset
+            ) . $name . $entryExtra . $entryComment;
         }
         $directoryOffset = strlen($body);
         $count = count($entries);

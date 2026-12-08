@@ -225,9 +225,10 @@ class UploadFileReadersTest extends TestCase
         $before = glob(sys_get_temp_dir() . '/upload_integrity_*');
         $reader = $this->s3Reader([new Response(200, [], self::bytes(64))], 64);
 
-        $copy = $reader->withLocalCopy(fn(string $copy): string => $copy);
+        [$copy, $mode] = $reader->withLocalCopy(fn(string $copy): array => [$copy, fileperms($copy) & 0777]);
 
         $this->assertStringEndsWith('.pptx', $copy);
+        $this->assertSame(0600, $mode);
         $this->assertSame($before, glob(sys_get_temp_dir() . '/upload_integrity_*'));
     }
 

@@ -65,20 +65,7 @@ final class S3UploadFileReader implements IUploadFileReader
 
     public function withLocalCopy(callable $fn): mixed
     {
-        // suppressed: a warning thrown here would lose the path of a file already created
-        $copy = @tempnam(sys_get_temp_dir(), 'upload_integrity_');
-        if ($copy === false) {
-            throw new UploadIntegrityCheckFailed("could not create a temp file");
-        }
-        // The copy keeps the extension of the stored file: a qpdf that AppArmor confines
-        // opens only *.pdf paths.
-        if (preg_match('/\.[A-Za-z0-9]{1,10}$/', $this->key, $extension)) {
-            if (!@rename($copy, $copy . $extension[0])) {
-                @unlink($copy);
-                throw new UploadIntegrityCheckFailed("could not name the temp file");
-            }
-            $copy .= $extension[0];
-        }
+        $copy = $this->createCopyFile();
         try {
             try {
                 $this->client->getObject([
@@ -100,5 +87,32 @@ final class S3UploadFileReader implements IUploadFileReader
         } finally {
             @unlink($copy);
         }
+    }
+
+    /**
+     * Creates the empty file of the local copy under a name no other user of the temp
+     * directory can know first. The name keeps the extension of the stored file: a qpdf
+     * that AppArmor confines opens only *.pdf paths.
+     * @return string
+     * @throws UploadIntegrityCheckFailed
+     */
+    private function createCopyFile(): string
+    {
+        $extension = preg_match('/\.[A-Za-z0-9]{1,10}$/', $this->key, $match) ? $match[0] : '';
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $path = sprintf('%s/upload_integrity_%s%s', sys_get_temp_dir(), bin2hex(random_bytes(8)), $extension);
+            // x: fails when the name exists, and does not follow a link
+            $handle = @fopen($path, 'x');
+            if ($handle !== false) {
+                fclose($handle);
+                // private before the download writes to it
+                if (!@chmod($path, 0600)) {
+                    @unlink($path);
+                    break;
+                }
+                return $path;
+            }
+        }
+        throw new UploadIntegrityCheckFailed("could not create a temp file");
     }
 }

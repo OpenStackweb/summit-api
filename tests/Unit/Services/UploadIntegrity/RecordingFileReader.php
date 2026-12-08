@@ -30,9 +30,13 @@ final class RecordingFileReader implements IUploadFileReader
     /**
      * @param string $content
      * @param int|null $failOnRead 1-based number of the read that fails, null for none
+     * @param string|null $localCopyPath a path to hand out as the local copy, null to write a real copy
      */
-    public function __construct(private readonly string $content, private readonly ?int $failOnRead = null)
-    {
+    public function __construct(
+        private readonly string $content,
+        private readonly ?int $failOnRead = null,
+        private readonly ?string $localCopyPath = null,
+    ) {
     }
 
     public function getSize(): int
@@ -55,6 +59,9 @@ final class RecordingFileReader implements IUploadFileReader
     public function withLocalCopy(callable $fn): mixed
     {
         $this->localCopies++;
+        if (!is_null($this->localCopyPath)) {
+            return $fn($this->localCopyPath);
+        }
         $copy = tempnam(sys_get_temp_dir(), 'recording_reader_');
         file_put_contents($copy, $this->content);
         try {

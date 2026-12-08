@@ -27,6 +27,7 @@ final class PdfIntegrityStrategy implements IUploadIntegrityStrategy
 
     private const EndOfFileMarker = '%%EOF';
     private const EndOfFileWindow = 1024;
+    private const ErrorOutputLimit = 4096;
 
     /**
      * @param string $qpdfPath absolute path of the qpdf binary
@@ -79,18 +80,30 @@ final class PdfIntegrityStrategy implements IUploadIntegrityStrategy
 
     /**
      * @return int the exit code
-     * @throws UploadIntegrityCheckFailed on a timeout, a signal or a process that did not start
+     * @throws UploadIntegrityCheckFailed on a timeout, a signal, a process that did not start or a file qpdf could not open
      */
     private function qpdf(string $option, string $path): int
     {
+        $errors = '';
         try {
             // an argument array: no shell reads the path
             $process = new Process([$this->qpdfPath, $option, $path]);
             $process->setTimeout($this->processTimeout);
+            // nothing is buffered: the callback keeps the start of the error output only
             $process->disableOutput();
-            return $process->run();
+            $exitCode = $process->run(function (string $type, string $data) use (&$errors): void {
+                if ($type === Process::ERR && strlen($errors) < self::ErrorOutputLimit) {
+                    $errors .= substr($data, 0, self::ErrorOutputLimit - strlen($errors));
+                }
+            });
         } catch (Throwable $ex) {
             throw new UploadIntegrityCheckFailed(sprintf("qpdf %s did not finish: %s", $option, $ex->getMessage()), 0, $ex);
         }
+        // qpdf also exits with 2 when it cannot open the file (file permissions, a qpdf that
+        // AppArmor confines to *.pdf paths). That exit code says nothing about the file.
+        if ($exitCode === 2 && str_contains($errors, sprintf('open %s:', $path))) {
+            throw new UploadIntegrityCheckFailed(sprintf("qpdf could not open the file: %s", trim(explode("\n", $errors, 2)[0])));
+        }
+        return $exitCode;
     }
 }

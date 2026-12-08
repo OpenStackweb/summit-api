@@ -101,6 +101,15 @@ class PdfIntegrityStrategyTest extends TestCase
         $this->assertNull(self::check(self::fixture('owner-only.pdf')));
     }
 
+    public function testAPdfThatQpdfCannotOpenIsACheckFailureAndNotAReject(): void
+    {
+        $reader = new RecordingFileReader(self::fixture('plain.pdf'), localCopyPath: $this->dir . '/gone.pdf');
+
+        $this->expectException(UploadIntegrityCheckFailed::class);
+        $this->expectExceptionMessage('qpdf could not open the file');
+        (new PdfIntegrityStrategy(self::QPDF, self::MAX_SIZE, 5))->check($reader);
+    }
+
     public function testACompleteFileThatIsNotAPdfIsRejectedAsCorrupt(): void
     {
         $garbage = "%PDF-1.7\n" . str_repeat("garbage\n", 50) . "%%EOF\n";

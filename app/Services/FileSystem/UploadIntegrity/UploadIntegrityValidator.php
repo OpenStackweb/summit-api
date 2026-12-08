@@ -39,8 +39,7 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
         $fileName = $fileInfo->getFileName();
         $started = microtime(true);
 
-        // Only a verdict in enforce mode can fail the upload. Anything else that goes
-        // wrong here says nothing about the file: accept it.
+        // A failure of the check itself says nothing about the file: accept it.
         try {
             $mode = self::mode();
             if ($mode === self::ModeOff) {
@@ -53,24 +52,6 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
             }
 
             $reason = $strategy->check($this->buildReader($fileInfo));
-
-            if (is_null($reason)) {
-                Log::info(sprintf("UploadIntegrityValidator::validate %s file %s passed in %d ms", $context, $fileName, self::elapsed($started)));
-                return;
-            }
-
-            Log::warning
-            (
-                sprintf
-                (
-                    "UploadIntegrityValidator::validate %s file %s is %s (mode %s, %d ms)",
-                    $context,
-                    $fileName,
-                    $reason,
-                    $mode,
-                    self::elapsed($started)
-                )
-            );
         } catch (Throwable $ex) {
             Log::warning
             (
@@ -85,6 +66,24 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
             );
             return;
         }
+
+        if (is_null($reason)) {
+            Log::info(sprintf("UploadIntegrityValidator::validate %s file %s passed in %d ms", $context, $fileName, self::elapsed($started)));
+            return;
+        }
+
+        Log::warning
+        (
+            sprintf
+            (
+                "UploadIntegrityValidator::validate %s file %s is %s (mode %s, %d ms)",
+                $context,
+                $fileName,
+                $reason,
+                $mode,
+                self::elapsed($started)
+            )
+        );
 
         if ($mode === self::ModeEnforce) {
             throw new ValidationException(sprintf("File %s is %s.", $fileName, $reason));

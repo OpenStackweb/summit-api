@@ -186,11 +186,12 @@ class UploadIntegrityValidatorTest extends TestCase
     public function testTheSettingIsOffUnlessTheEnvironmentSetsIt(): void
     {
         $name = 'FILE_UPLOAD_INTEGRITY_CHECK_MODE';
-        $saved = [$_ENV[$name] ?? null, $_SERVER[$name] ?? null];
+        $saved = [$_ENV[$name] ?? null, $_SERVER[$name] ?? null, getenv($name)];
         $mode = fn(): string => (require base_path('config/file_upload.php'))['integrity_check']['mode'];
 
         try {
             unset($_ENV[$name], $_SERVER[$name]);
+            putenv($name);
             $this->assertSame('off', $mode());
 
             $_SERVER[$name] = 'log';
@@ -202,6 +203,9 @@ class UploadIntegrityValidatorTest extends TestCase
             }
             if (!is_null($saved[1])) {
                 $_SERVER[$name] = $saved[1];
+            }
+            if ($saved[2] !== false) {
+                putenv($name . '=' . $saved[2]);
             }
         }
     }
@@ -418,6 +422,36 @@ class UploadIntegrityValidatorTest extends TestCase
             $this->assertSame(5, $options['timeout']);
             $this->assertLogged('warning', 'range_timeout', 'using 5');
         }
+    }
+
+    public function testAZeroOrEmptyS3DownloadTimeLimitFallsBackToItsDefault(): void
+    {
+        Config::set('file_upload.integrity_check.download_connect_timeout', '');
+        Config::set('file_upload.integrity_check.download_timeout', '0');
+        $locked = self::fixture('locked.pdf');
+        $upload = $this->s3Upload($locked, 'slides.pdf', [
+            new Response(206, [], substr($locked, -1024)),
+            new Response(200, [], $locked),
+        ]);
+
+        try {
+            $this->validator()->validate($upload, self::CONTEXT);
+            $this->fail('a locked PDF must be rejected');
+        } catch (ValidationException) {
+            $options = $this->validatorRequests()[1]['options'];
+            $this->assertSame(2, $options['connect_timeout']);
+            $this->assertSame(20, $options['timeout']);
+        }
+    }
+
+    public function testAnEnforceVerdictIsNotLostWhenItsLogLineFails(): void
+    {
+        $upload = $this->stagedUpload(self::fixture('locked.pptx'), 'deck.pptx');
+        Log::shouldReceive('warning')->once()->andThrow(new \RuntimeException('the log is down'));
+
+        // the reject must not turn into an accept
+        $this->expectException(\RuntimeException::class);
+        $this->validator()->validate($upload, self::CONTEXT);
     }
 
     public function testAnS3StorageKeyIsReadAsTheDiskReadsIt(): void

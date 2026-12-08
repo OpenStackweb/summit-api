@@ -36,6 +36,7 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
     private const OleMagic = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
     private const LocalHeader = "PK\x03\x04";
     private const CentralHeader = "PK\x01\x02";
+    private const DigitalSignature = "PK\x05\x05";
     private const EndRecord = "PK\x05\x06";
     private const Zip64EndRecord = "PK\x06\x06";
     private const Zip64Locator = "PK\x06\x07";
@@ -72,20 +73,21 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             return $reader->read($offset, $offset + $length - 1);
         };
 
-        $directory = $this->findCentralDirectory($size, $tail, $tailStart, $bytesAt);
-        if (is_null($directory)) {
+        $found = $this->findCentralDirectory($size, $tail, $tailStart, $bytesAt);
+        if (is_null($found)) {
             return self::ReasonIncomplete;
         }
-        return $this->checkDirectory($directory);
+        return $this->checkDirectory($found['directory'], $found['entries']);
     }
 
     /**
      * Searches backward for an end record that describes a complete archive, and returns
-     * the central directory read at the absolute offset that record gives.
+     * the central directory read at the absolute offset that record gives, with the
+     * number of entries that record states.
      * A signature alone proves nothing: a truncated deck can end with the end record of
      * an embedded workbook, and an archive comment can hold the signature.
      */
-    private function findCentralDirectory(int $size, string $tail, int $tailStart, Closure $bytesAt): ?string
+    private function findCentralDirectory(int $size, string $tail, int $tailStart, Closure $bytesAt): ?array
     {
         $tailLength = strlen($tail);
         $position = $tailLength;
@@ -132,7 +134,7 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             if (is_null($directory) || substr($directory, 0, 4) !== self::CentralHeader) {
                 continue;
             }
-            return $directory;
+            return ['directory' => $directory, 'entries' => $end['entries']];
         }
         return null;
     }
@@ -169,16 +171,26 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
      * Reads every record of the directory, as zip readers do: a damaged record after the
      * deck entries is still a damaged archive.
      * @param string $directory
-     * @return string|null null when each record is whole and the directory lists
-     * [Content_Types].xml at the root and an entry under ppt/, else the reason
+     * @param int $entries the number of entries the end record states
+     * @return string|null null when each record is whole, their number is the stated one and
+     * the directory lists [Content_Types].xml at the root and an entry under ppt/, else the reason
      */
-    private function checkDirectory(string $directory): ?string
+    private function checkDirectory(string $directory, int $entries): ?string
     {
         $hasContentTypes = false;
         $hasPptEntry = false;
+        $records = 0;
         $length = strlen($directory);
         $position = 0;
         while ($position < $length) {
+            if (substr_compare($directory, self::DigitalSignature, $position, 4) === 0) {
+                // An optional last record. ECMA-376 Part 2, Annex C: a consumer reads it and
+                // ignores the signature data.
+                if ($position + 6 > $length || $position + 6 + unpack('v', $directory, $position + 4)[1] !== $length) {
+                    return self::ReasonIncomplete;
+                }
+                break;
+            }
             if ($position + 46 > $length || substr_compare($directory, self::CentralHeader, $position, 4) !== 0) {
                 return self::ReasonIncomplete;
             }
@@ -194,7 +206,11 @@ final class PptxIntegrityStrategy implements IUploadIntegrityStrategy
             } elseif (strncasecmp($name, 'ppt/', 4) === 0) {
                 $hasPptEntry = true;
             }
+            $records++;
             $position = $next;
+        }
+        if ($records !== $entries) {
+            return self::ReasonIncomplete;
         }
         return $hasContentTypes && $hasPptEntry ? null : self::ReasonNotValid;
     }

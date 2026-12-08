@@ -224,6 +224,40 @@ class PptxIntegrityStrategyTest extends TestCase
         $this->assertSame(PptxIntegrityStrategy::ReasonIncomplete, self::check($damaged));
     }
 
+    public function testAnEntryCountThatDiffersFromTheDirectoryIsRejectedAsIncomplete(): void
+    {
+        $deck = ZipFixtureBuilder::build(self::DECK);
+        $end = ZipFixtureBuilder::readEndRecord($deck);
+
+        foreach ([1, 3] as $stated) {
+            $wrong = ZipFixtureBuilder::withEndRecord($deck, $stated, $end['size'], $end['offset']);
+            $this->assertSame(PptxIntegrityStrategy::ReasonIncomplete, self::check($wrong));
+        }
+    }
+
+    public function testADigitalSignatureRecordAtTheEndOfTheDirectoryPasses(): void
+    {
+        // ECMA-376 Part 2, Annex C: a consumer reads this record and ignores its data.
+        $deck = ZipFixtureBuilder::build(self::DECK);
+        $end = ZipFixtureBuilder::readEndRecord($deck);
+        $signature = "PK\x05\x05" . pack('v', 8) . 'sigdata!';
+        $signed = substr($deck, 0, -22) . $signature
+            . ZipFixtureBuilder::endRecord($end['entries'], $end['size'] + strlen($signature), $end['offset']);
+
+        $this->assertNull(self::check($signed));
+    }
+
+    public function testADigitalSignatureRecordThatDoesNotEndTheDirectoryIsRejectedAsIncomplete(): void
+    {
+        $deck = ZipFixtureBuilder::build(self::DECK);
+        $end = ZipFixtureBuilder::readEndRecord($deck);
+        $signature = "PK\x05\x05" . pack('v', 64) . 'sigdata!';
+        $signed = substr($deck, 0, -22) . $signature
+            . ZipFixtureBuilder::endRecord($end['entries'], $end['size'] + strlen($signature), $end['offset']);
+
+        $this->assertSame(PptxIntegrityStrategy::ReasonIncomplete, self::check($signed));
+    }
+
     public function testCentralEntriesWithExtraFieldsAndCommentsPass(): void
     {
         $deck = ZipFixtureBuilder::build(

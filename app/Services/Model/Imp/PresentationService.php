@@ -31,6 +31,7 @@ use App\Models\Foundation\Summit\Repositories\IPendingMediaUploadRepository;
 use App\Models\Foundation\Summit\Repositories\IPresentationTrackChairScoreTypeRepository;
 use App\Models\Foundation\Summit\SelectionPlan;
 use App\Models\Utils\IStorageTypesConstants;
+use App\Services\FileSystem\UploadIntegrity\IUploadIntegrityValidator;
 use App\Services\Filesystem\FileUploadStrategyFactory;
 use App\Services\Model\AbstractService;
 use App\Services\Model\IFolderService;
@@ -111,6 +112,11 @@ final class PresentationService
     private $pending_media_upload_repository;
 
     /**
+     * @var IUploadIntegrityValidator
+     */
+    private $upload_integrity_validator;
+
+    /**
      * PresentationService constructor.
      * @param ISummitEventRepository $presentation_repository
      * @param ISpeakerRepository $speaker_repository
@@ -119,6 +125,8 @@ final class PresentationService
      * @param IFileUploader $file_uploader
      * @param IFolderRepository $folder_repository
      * @param IPresentationTrackChairScoreTypeRepository $presentation_track_chair_score_type_repository
+     * @param IPendingMediaUploadRepository $pending_media_upload_repository
+     * @param IUploadIntegrityValidator $upload_integrity_validator
      * @param ITransactionService $tx_service
      */
     public function __construct
@@ -132,6 +140,7 @@ final class PresentationService
         ISummitRepository                          $summit_repository,
         IPresentationTrackChairScoreTypeRepository $presentation_track_chair_score_type_repository,
         IPendingMediaUploadRepository              $pending_media_upload_repository,
+        IUploadIntegrityValidator                  $upload_integrity_validator,
         ITransactionService                        $tx_service
     )
     {
@@ -145,6 +154,7 @@ final class PresentationService
         $this->presentation_track_chair_score_type_repository = $presentation_track_chair_score_type_repository;
         $this->summit_repository = $summit_repository;
         $this->pending_media_upload_repository = $pending_media_upload_repository;
+        $this->upload_integrity_validator = $upload_integrity_validator;
     }
 
     /**
@@ -1142,6 +1152,12 @@ final class PresentationService
                 throw new ValidationException(sprintf("File Extension %s is not valid (%s).", $fileInfo->getFileExt(), $mediaUploadType->getValidExtensions()));
             }
 
+            $this->upload_integrity_validator->validate
+            (
+                $fileInfo,
+                sprintf("summit %s presentation %s media upload type %s", $summit->getId(), $presentation_id, $mediaUploadType->getId())
+            );
+
             $mediaUpload = PresentationMediaUploadFactory::build(array_merge(
                 $payload,
                 [
@@ -1275,6 +1291,12 @@ final class PresentationService
                 if (!$mediaUploadType->isValidExtension($fileInfo->getFileExt())) {
                     throw new ValidationException(sprintf("File Extension %s is not valid (%s).", $fileInfo->getFileExt(), $mediaUploadType->getValidExtensions()));
                 }
+
+                $this->upload_integrity_validator->validate
+                (
+                    $fileInfo,
+                    sprintf("summit %s presentation %s media upload %s", $summit->getId(), $presentation_id, $media_upload_id)
+                );
 
                 $payload['file_name'] = $fileInfo->getFileName();
 

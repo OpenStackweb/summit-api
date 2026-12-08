@@ -31,8 +31,8 @@ final class UploadIntegrityStrategyFactory
             case 'pdf':
                 return new PdfIntegrityStrategy(
                     (string)Config::get('file_upload.integrity_check.qpdf_path', '/usr/bin/qpdf'),
-                    (int)Config::get('file_upload.integrity_check.pdf_max_size', 104857600),
-                    (int)Config::get('file_upload.integrity_check.qpdf_timeout', 5)
+                    UploadIntegritySettings::positiveInt('pdf_max_size', 104857600),
+                    UploadIntegritySettings::positiveInt('qpdf_timeout', 5)
                 );
         }
         return null;

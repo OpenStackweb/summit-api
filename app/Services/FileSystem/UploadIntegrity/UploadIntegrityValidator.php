@@ -16,6 +16,7 @@ use App\Http\Utils\FileUploadInfo;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\WhitespacePathNormalizer;
 use models\exceptions\ValidationException;
 use Throwable;
 
@@ -34,26 +35,43 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
      */
     public function validate(FileUploadInfo $fileInfo, string $context): void
     {
-        $mode = strtolower(trim((string)Config::get('file_upload.integrity_check.mode', self::ModeOff)));
-        if ($mode === '' || $mode === self::ModeOff) {
-            return;
-        }
-        if ($mode !== self::ModeLog && $mode !== self::ModeEnforce) {
-            Log::warning(sprintf("UploadIntegrityValidator::validate unknown mode %s, the check is off", $mode));
-            return;
-        }
-
-        $strategy = UploadIntegrityStrategyFactory::build($fileInfo->getFileExt());
-        if (is_null($strategy)) {
-            return;
-        }
-
+        $mode = self::ModeOff;
         $fileName = $fileInfo->getFileName();
         $started = microtime(true);
+
+        // Only a verdict in enforce mode can fail the upload. Anything else that goes
+        // wrong here says nothing about the file: accept it.
         try {
+            $mode = self::mode();
+            if ($mode === self::ModeOff) {
+                return;
+            }
+
+            $strategy = UploadIntegrityStrategyFactory::build($fileInfo->getFileExt());
+            if (is_null($strategy)) {
+                return;
+            }
+
             $reason = $strategy->check($this->buildReader($fileInfo));
+
+            if (is_null($reason)) {
+                Log::info(sprintf("UploadIntegrityValidator::validate %s file %s passed in %d ms", $context, $fileName, self::elapsed($started)));
+                return;
+            }
+
+            Log::warning
+            (
+                sprintf
+                (
+                    "UploadIntegrityValidator::validate %s file %s is %s (mode %s, %d ms)",
+                    $context,
+                    $fileName,
+                    $reason,
+                    $mode,
+                    self::elapsed($started)
+                )
+            );
         } catch (Throwable $ex) {
-            // A check that could not finish says nothing about the file: accept it.
             Log::warning
             (
                 sprintf
@@ -68,27 +86,33 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
             return;
         }
 
-        if (is_null($reason)) {
-            Log::info(sprintf("UploadIntegrityValidator::validate %s file %s passed in %d ms", $context, $fileName, self::elapsed($started)));
-            return;
+        if ($mode === self::ModeEnforce) {
+            throw new ValidationException(sprintf("File %s is %s.", $fileName, $reason));
         }
+    }
 
+    /**
+     * @return string off, log or enforce; a value that is none of these acts as off
+     */
+    private static function mode(): string
+    {
+        $value = Config::get('file_upload.integrity_check.mode', self::ModeOff);
+        if (is_null($value) || $value === false || $value === '') {
+            return self::ModeOff;
+        }
+        $mode = is_string($value) ? strtolower(trim($value)) : null;
+        if ($mode === self::ModeOff || $mode === self::ModeLog || $mode === self::ModeEnforce) {
+            return $mode;
+        }
         Log::warning
         (
             sprintf
             (
-                "UploadIntegrityValidator::validate %s file %s is %s (mode %s, %d ms)",
-                $context,
-                $fileName,
-                $reason,
-                $mode,
-                self::elapsed($started)
+                "UploadIntegrityValidator::mode unknown mode %s, the check is off",
+                is_scalar($value) ? (string)$value : gettype($value)
             )
         );
-
-        if ($mode === self::ModeEnforce) {
-            throw new ValidationException(sprintf("File %s is %s.", $fileName, $reason));
-        }
+        return self::ModeOff;
     }
 
     /**
@@ -103,13 +127,15 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
             return new LocalUploadFileReader($fileInfo->getFilePath(), $size);
         }
 
-        // the payload names a file on the upload disk
+        // The payload names a file on the upload disk. The disk normalizes that name
+        // (slashes, "." and ".." parts) before it uses it, so do the same.
+        $key = (new WhitespacePathNormalizer())->normalizePath((string)$fileInfo->getFilePath());
         $diskName = FileUploadInfo::getStorageDriver();
         $disk = Config::get(sprintf("filesystems.disks.%s", $diskName));
         $driver = $disk['driver'] ?? null;
 
         if ($driver === 'local') {
-            return new LocalUploadFileReader(Storage::disk($diskName)->path($fileInfo->getFilePath()), $size);
+            return new LocalUploadFileReader(Storage::disk($diskName)->path($key), $size);
         }
 
         if ($driver === 's3') {
@@ -124,13 +150,12 @@ final class UploadIntegrityValidator implements IUploadIntegrityValidator
             (
                 Storage::disk($diskName)->getClient(),
                 $disk['bucket'],
-                // the disk removes a leading slash from a storage key, so the object key has none
-                ltrim($fileInfo->getFilePath(), '/'),
+                $key,
                 $size,
-                (int)Config::get('file_upload.integrity_check.range_connect_timeout', 2),
-                (int)Config::get('file_upload.integrity_check.range_timeout', 5),
-                (int)Config::get('file_upload.integrity_check.download_connect_timeout', 2),
-                (int)Config::get('file_upload.integrity_check.download_timeout', 20)
+                UploadIntegritySettings::positiveInt('range_connect_timeout', 2),
+                UploadIntegritySettings::positiveInt('range_timeout', 5),
+                UploadIntegritySettings::positiveInt('download_connect_timeout', 2),
+                UploadIntegritySettings::positiveInt('download_timeout', 20)
             );
         }
 

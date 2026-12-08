@@ -185,17 +185,35 @@ class UploadIntegrityValidatorTest extends TestCase
 
     public function testTheSettingIsOffUnlessTheEnvironmentSetsIt(): void
     {
-        $defaults = require base_path('config/file_upload.php');
+        $name = 'FILE_UPLOAD_INTEGRITY_CHECK_MODE';
+        $saved = [$_ENV[$name] ?? null, $_SERVER[$name] ?? null];
+        $mode = fn(): string => (require base_path('config/file_upload.php'))['integrity_check']['mode'];
 
-        $this->assertSame(env('FILE_UPLOAD_INTEGRITY_CHECK_MODE', 'off'), $defaults['integrity_check']['mode']);
+        try {
+            unset($_ENV[$name], $_SERVER[$name]);
+            $this->assertSame('off', $mode());
+
+            $_SERVER[$name] = 'log';
+            $this->assertSame('log', $mode());
+        } finally {
+            unset($_ENV[$name], $_SERVER[$name]);
+            if (!is_null($saved[0])) {
+                $_ENV[$name] = $saved[0];
+            }
+            if (!is_null($saved[1])) {
+                $_SERVER[$name] = $saved[1];
+            }
+        }
     }
 
-    public function testOffAcceptsALockedDeckAndLogsNoVerdict(): void
+    public function testOffAcceptsALockedDeckWithoutAReadAndLogsNoVerdict(): void
     {
+        $upload = $this->s3Upload(self::fixture('locked.pptx'), 'deck.pptx', []);
         Config::set('file_upload.integrity_check.mode', 'off');
 
-        $this->validator()->validate($this->stagedUpload(self::fixture('locked.pptx'), 'deck.pptx'), self::CONTEXT);
+        $this->validator()->validate($upload, self::CONTEXT);
 
+        $this->assertCount(0, $this->validatorRequests());
         $this->assertNoVerdictLogged();
     }
 
@@ -290,6 +308,39 @@ class UploadIntegrityValidatorTest extends TestCase
         $this->assertNoVerdictLogged('deck.pptx');
     }
 
+    public function testAModeThatIsNotTextActsAsOff(): void
+    {
+        Config::set('file_upload.integrity_check.mode', ['enforce']);
+
+        $this->validator()->validate($this->stagedUpload(self::fixture('locked.pptx'), 'deck.pptx'), self::CONTEXT);
+
+        $this->assertLogged('warning', 'unknown mode');
+        $this->assertNoVerdictLogged('deck.pptx');
+    }
+
+    public function testASettingThatBreaksTheStrategyAcceptsTheFile(): void
+    {
+        Config::set('file_upload.integrity_check.qpdf_path', ['/usr/bin/qpdf']);
+
+        $this->assertAcceptedUnchecked($this->stagedUpload(self::fixture('locked.pdf'), 'slides.pdf'));
+    }
+
+    public function testAZeroOrEmptyQpdfSettingFallsBackToItsDefault(): void
+    {
+        // 0 would mean "no time limit" to the process runner and "every file is too large" to the size limit
+        Config::set('file_upload.integrity_check.qpdf_timeout', 0);
+        Config::set('file_upload.integrity_check.pdf_max_size', '');
+        $started = microtime(true);
+
+        $this->validator()->validate($this->stagedUpload(self::fixture('plain.pdf'), 'plain.pdf'), self::CONTEXT);
+        $this->assertLogged('info', 'plain.pdf', 'passed');
+
+        Config::set('file_upload.integrity_check.qpdf_path', $this->fakeQpdf('exec sleep 30'));
+        $this->validator()->validate($this->stagedUpload(self::fixture('locked.pdf'), 'slides.pdf'), self::CONTEXT);
+        $this->assertLogged('warning', 'slides.pdf', 'could not finish');
+        $this->assertLessThan(20, microtime(true) - $started);
+    }
+
     public function testAMissingQpdfAcceptsTheFile(): void
     {
         Config::set('file_upload.integrity_check.qpdf_path', $this->dir . '/no-such-qpdf');
@@ -350,10 +401,29 @@ class UploadIntegrityValidatorTest extends TestCase
         $this->assertSame(7, $requests[0]['options']['timeout']);
     }
 
-    public function testAStorageKeyWithALeadingSlashReadsTheSameObjectAsTheDisk(): void
+    public function testAZeroOrEmptyS3TimeLimitFallsBackToItsDefault(): void
+    {
+        // 0 means "no time limit" to the HTTP client
+        Config::set('file_upload.integrity_check.range_connect_timeout', '');
+        Config::set('file_upload.integrity_check.range_timeout', '0');
+        $locked = self::fixture('locked.pptx');
+        $upload = $this->s3Upload($locked, 'deck.pptx', [new Response(206, [], substr($locked, 0, 8))]);
+
+        try {
+            $this->validator()->validate($upload, self::CONTEXT);
+            $this->fail('a locked deck must be rejected');
+        } catch (ValidationException) {
+            $options = $this->validatorRequests()[0]['options'];
+            $this->assertSame(2, $options['connect_timeout']);
+            $this->assertSame(5, $options['timeout']);
+            $this->assertLogged('warning', 'range_timeout', 'using 5');
+        }
+    }
+
+    public function testAnS3StorageKeyIsReadAsTheDiskReadsIt(): void
     {
         $locked = self::fixture('locked.pptx');
-        $upload = $this->s3Upload($locked, 'deck.pptx', [new Response(206, [], substr($locked, 0, 8))], [], '/upload/abc/');
+        $upload = $this->s3Upload($locked, 'deck.pptx', [new Response(206, [], substr($locked, 0, 8))], [], '/upload//abc/./');
 
         try {
             $this->validator()->validate($upload, self::CONTEXT);

@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use App\Services\FileSystem\UploadIntegrity\LocalUploadFileReader;
 use App\Services\FileSystem\UploadIntegrity\PdfIntegrityStrategy;
 use App\Services\FileSystem\UploadIntegrity\UploadIntegrityCheckFailed;
 use PHPUnit\Framework\TestCase;
@@ -135,17 +136,27 @@ class PdfIntegrityStrategyTest extends TestCase
         }
     }
 
-    public function testQpdfGetsTheLocalCopyAsOneArgument(): void
+    public function testAPdfExactlyAtTheSizeLimitIsChecked(): void
     {
+        $plain = self::fixture('plain.pdf');
+        $reader = new RecordingFileReader($plain);
+
+        $this->assertNull((new PdfIntegrityStrategy(self::QPDF, strlen($plain), 5))->check($reader));
+        $this->assertSame(1, $reader->localCopies);
+    }
+
+    public function testQpdfGetsThePathAsOneArgumentThatNoShellReads(): void
+    {
+        $plain = self::fixture('plain.pdf');
+        $path = $this->dir . "/a b; $(echo x) 'q'.pdf";
+        file_put_contents($path, $plain);
         $log = $this->dir . '/calls.log';
-        $qpdf = $this->fakeQpdf('echo "$#|$1|$2" >> ' . escapeshellarg($log) . "\n" . 'test -f "$2" || exit 9' . "\n" . 'exit 2');
+        $qpdf = $this->fakeQpdf("printf '%s|%s|%s\\n' \"$#\" \"$1\" \"$2\" >> " . escapeshellarg($log) . "\n" . 'exit 2');
 
-        $this->assertSame(PdfIntegrityStrategy::ReasonCorrupt, self::check(self::fixture('plain.pdf'), $reader, $qpdf));
+        $verdict = (new PdfIntegrityStrategy($qpdf, self::MAX_SIZE, 5))->check(new LocalUploadFileReader($path, strlen($plain)));
 
-        $calls = file($log, FILE_IGNORE_NEW_LINES);
-        $this->assertCount(2, $calls);
-        $this->assertMatchesRegularExpression('#^2\|--requires-password\|/.+$#', $calls[0]);
-        $this->assertMatchesRegularExpression('#^2\|--check\|/.+$#', $calls[1]);
+        $this->assertSame(PdfIntegrityStrategy::ReasonCorrupt, $verdict);
+        $this->assertSame(['2|--requires-password|' . $path, '2|--check|' . $path], file($log, FILE_IGNORE_NEW_LINES));
     }
 
     public function testWarningsFromQpdfPass(): void

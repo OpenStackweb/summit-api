@@ -244,7 +244,7 @@ class UploadFileReadersTest extends TestCase
             $this->fail('the callback exception must reach the caller');
         } catch (RuntimeException $ex) {
             $this->assertSame('callback failed', $ex->getMessage());
-            $this->assertFileDoesNotExist($this->history[0]['options']['sink']);
+            $this->assertDirectoryDoesNotExist(dirname($this->history[0]['options']['sink']));
         }
     }
 
@@ -261,7 +261,7 @@ class UploadFileReadersTest extends TestCase
         } catch (UploadIntegrityCheckFailed) {
             $this->assertFalse($called);
             $this->assertCount(1, $this->history);
-            $this->assertFileDoesNotExist($this->history[0]['options']['sink']);
+            $this->assertDirectoryDoesNotExist(dirname($this->history[0]['options']['sink']));
         }
     }
 
@@ -277,7 +277,7 @@ class UploadFileReadersTest extends TestCase
             $this->fail('an incomplete download must not reach the callback');
         } catch (UploadIntegrityCheckFailed) {
             $this->assertFalse($called);
-            $this->assertFileDoesNotExist($this->history[0]['options']['sink']);
+            $this->assertDirectoryDoesNotExist(dirname($this->history[0]['options']['sink']));
         }
     }
 }

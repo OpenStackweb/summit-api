@@ -99,8 +99,8 @@ final class PdfIntegrityStrategy implements IUploadIntegrityStrategy
         } catch (Throwable $ex) {
             throw new UploadIntegrityCheckFailed(sprintf("qpdf %s did not finish: %s", $option, $ex->getMessage()), 0, $ex);
         }
-        // qpdf also exits with 2 when it cannot open the file (file permissions, a qpdf that
-        // AppArmor confines to *.pdf paths). That exit code says nothing about the file.
+        // qpdf also exits with 2 when it cannot open the file (file permissions, an AppArmor
+        // profile that refuses the path). That exit code says nothing about the file.
         if ($exitCode === 2 && str_contains($errors, sprintf('open %s:', $path))) {
             throw new UploadIntegrityCheckFailed(sprintf("qpdf could not open the file: %s", trim(explode("\n", $errors, 2)[0])));
         }

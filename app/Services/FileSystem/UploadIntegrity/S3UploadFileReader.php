@@ -66,8 +66,8 @@ final class S3UploadFileReader implements IUploadFileReader
     public function withLocalCopy(callable $fn): mixed
     {
         $directory = $this->createCopyDirectory();
-        // The name keeps the extension of the stored file: a qpdf that AppArmor confines
-        // opens only *.pdf paths.
+        // The name keeps the extension of the stored file: Ubuntu's AppArmor profile for qpdf
+        // allows a path under /tmp by its extension and refuses a bare temp name.
         $copy = $directory . '/copy' . (preg_match('/\.[A-Za-z0-9]{1,10}$/', $this->key, $match) ? $match[0] : '');
         try {
             try {

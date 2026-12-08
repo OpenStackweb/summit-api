@@ -62,7 +62,7 @@ final class RecordingFileReader implements IUploadFileReader
         if (!is_null($this->localCopyPath)) {
             return $fn($this->localCopyPath);
         }
-        // *.pdf: a qpdf that AppArmor confines opens no other path under /tmp
+        // .pdf: Ubuntu's AppArmor profile for qpdf refuses a temp path with no such extension
         $copy = sys_get_temp_dir() . '/recording_reader_' . bin2hex(random_bytes(6)) . '.pdf';
         file_put_contents($copy, $this->content);
         try {

@@ -144,7 +144,13 @@ abstract class AbstractPublishService extends AbstractService
             )
         );
 
-        if (isset($data['start_date']) && isset($data['end_date'])) {
+        $hasStartDateKey = array_key_exists('start_date', $data);
+        $hasEndDateKey = array_key_exists('end_date', $data);
+        $startDate = $data['start_date'] ?? null;
+        $endDate = $data['end_date'] ?? null;
+        $hasExplicitNull = ($hasStartDateKey && is_null($startDate)) || ($hasEndDateKey && is_null($endDate));
+
+        if (!is_null($startDate) && !is_null($endDate)) {
 
             // we are setting dates
 
@@ -160,8 +166,8 @@ abstract class AbstractPublishService extends AbstractService
                 $publishable_event->setSummit($summit);
             }
 
-            $start_datetime = $summit->parseDateTime(intval($data['start_date']));
-            $end_datetime = $summit->parseDateTime(intval($data['end_date']));
+            $start_datetime = $summit->parseDateTime(intval($startDate));
+            $end_datetime = $summit->parseDateTime(intval($endDate));
 
             $interval_seconds = $end_datetime->getTimestamp() - $start_datetime->getTimestamp();
             $minutes = $interval_seconds / 60;
@@ -190,6 +196,32 @@ abstract class AbstractPublishService extends AbstractService
             // set local time from UTC
             $publishable_event->setStartDate($start_datetime);
             $publishable_event->setEndDate($end_datetime);
+        } elseif ($hasExplicitNull) {
+            if (!($hasStartDateKey && $hasEndDateKey && is_null($startDate) && is_null($endDate))) {
+                throw new ValidationException("Both start_date and end_date must be set to null to clear publishing dates.");
+            }
+            // Caller explicitly passed null for both start_date and end_date to clear schedule dates.
+            if ($publishable_event instanceof SummitEvent && $publishable_event->isPublished()) {
+                $type = $publishable_event->hasType() ? $publishable_event->getType() : null;
+                if (is_null($type) || $type->isAllowsPublishingDates()) {
+                    throw new ValidationException(
+                        sprintf(
+                            "Cannot clear publishing dates on published event id %s. Unpublish it first.",
+                            $publishable_event->getId()
+                        )
+                    );
+                }
+            }
+
+            Log::debug(
+                sprintf(
+                    "AbstractPublishService:updateEventDates summit %s event %s clearing publishing dates",
+                    $summit->getId(),
+                    $publishable_event->getId()
+                )
+            );
+
+            $publishable_event->clearPublishingDates();
         }
 
         return $this->updateDuration($data, $summit, $publishable_event);

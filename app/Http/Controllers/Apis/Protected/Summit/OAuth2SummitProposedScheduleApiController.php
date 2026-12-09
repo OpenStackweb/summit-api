@@ -17,7 +17,7 @@ use App\Security\SummitScopes;
 use Illuminate\Http\Response;
 use OpenApi\Attributes as OA;
 use App\Facades\ResourceServerContext;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Rules\Boolean;
 use App\Services\Model\IScheduleService;
 use models\oauth2\IResourceServerContext;

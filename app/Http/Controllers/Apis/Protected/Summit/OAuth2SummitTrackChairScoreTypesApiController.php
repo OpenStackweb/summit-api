@@ -18,7 +18,7 @@ namespace App\Http\Controllers;
 use App\Models\Foundation\Summit\Repositories\IPresentationTrackChairRatingTypeRepository;
 use App\Models\Foundation\Summit\Repositories\IPresentationTrackChairScoreTypeRepository;
 use App\Models\Foundation\Summit\Repositories\ISelectionPlanRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Models\Foundation\Main\IGroup;
 use App\Security\SummitScopes;
 use App\Services\Model\ITrackChairRankingService;

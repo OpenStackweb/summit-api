@@ -14,7 +14,7 @@
 
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipAddOnTypeRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ISummitSponsorshipAddOnTypeService;
 use models\oauth2\IResourceServerContext;

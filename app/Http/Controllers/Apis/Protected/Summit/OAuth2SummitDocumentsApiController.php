@@ -18,7 +18,7 @@ namespace App\Http\Controllers;
 use App\Http\Utils\MultipartFormDataCleaner;
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISummitDocumentRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ISummitDocumentService;
 use Illuminate\Http\Request as LaravelRequest;

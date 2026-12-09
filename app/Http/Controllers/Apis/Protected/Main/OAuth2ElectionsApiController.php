@@ -14,7 +14,7 @@
 
 use App\Models\Foundation\Elections\Election;
 use App\Models\Foundation\Elections\IElectionsRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\ElectionScopes;
 use App\Services\Model\IElectionService;
 use libs\utils\HTMLCleaner;

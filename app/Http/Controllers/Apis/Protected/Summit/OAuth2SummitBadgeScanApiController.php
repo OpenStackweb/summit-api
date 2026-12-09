@@ -13,7 +13,7 @@
  **/
 use App\Http\Exceptions\HTTP403ForbiddenException;
 use App\Http\Utils\EpochCellFormatter;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Models\Foundation\Main\IGroup;
 use App\Security\SummitScopes;
 use App\Services\Model\IAttendeeService;

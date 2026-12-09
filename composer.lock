@@ -2203,20 +2203,21 @@
         },
         {
             "name": "fntechgit/base-api-utils-lv",
-            "version": "v1.0.0-beta.1",
+            "version": "v1.0.0-beta.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/fntechgit/base-api-utils-lv.git",
-                "reference": "989d375ff5847c2d4eb2a76bc64bf60badb3ef39"
+                "reference": "4d1c09bb468cfb9acbeeb754cbfcc14ae63fa8c1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/989d375ff5847c2d4eb2a76bc64bf60badb3ef39",
-                "reference": "989d375ff5847c2d4eb2a76bc64bf60badb3ef39",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/4d1c09bb468cfb9acbeeb754cbfcc14ae63fa8c1",
+                "reference": "4d1c09bb468cfb9acbeeb754cbfcc14ae63fa8c1",
                 "shasum": ""
             },
             "require": {
                 "doctrine/orm": "^3.3",
+                "ezyang/htmlpurifier": "^4.17",
                 "illuminate/http": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
                 "illuminate/validation": "^12.0|^13.0",
@@ -2242,12 +2243,12 @@
             "license": [
                 "Apache-2.0"
             ],
-            "description": "Shared API utilities (filters, ordering, pagination) for FN Laravel + Doctrine services",
+            "description": "Shared API utilities (filters, ordering, pagination, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
             "support": {
                 "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
-                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.1"
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.2"
             },
-            "time": "2026-12-09T03:02:32+00:00"
+            "time": "2026-12-09T13:40:59+00:00"
         },
         {
             "name": "fruitcake/php-cors",

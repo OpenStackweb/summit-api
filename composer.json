@@ -52,7 +52,7 @@
         "simplesoftwareio/simple-qrcode": "^2.0",
         "sokil/php-isocodes": "^3.0",
         "spatie/flysystem-dropbox": "^3.0.1",
-        "stripe/stripe-php": "^7.95.0",
+        "stripe/stripe-php": "^23.1.0",
         "symfony/yaml": "^7.1.1",
         "tecnickcom/tcpdf": "^6.2",
         "vladimir-yuldashev/laravel-queue-rabbitmq": "v14.5.3",

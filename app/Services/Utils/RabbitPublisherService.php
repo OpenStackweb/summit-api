@@ -87,11 +87,10 @@ final class RabbitPublisherService implements IPublisherService
         (
             sprintf
             (
-                "RabbitPublisherService::connect %s %s %s %s %s",
+                "RabbitPublisherService::connect %s %s %s %s",
                 $this->host,
                 $this->port,
                 $this->login,
-                $this->password,
                 $this->vhost
             )
         );
@@ -103,6 +102,16 @@ final class RabbitPublisherService implements IPublisherService
             $this->password,
             $this->vhost
         );
+    }
+
+    /**
+     * Logs the class and message only: production keeps call arguments in exception traces, and
+     * a failed connect has the password among the AMQPStreamConnection constructor arguments.
+     * @param Exception $ex
+     */
+    private function logPublishError(Exception $ex): void
+    {
+        Log::error(sprintf("RabbitPublisherService::publish %s: %s", get_class($ex), $ex->getMessage()));
     }
 
     /**
@@ -174,15 +183,15 @@ final class RabbitPublisherService implements IPublisherService
                 $done = true;
                 Log::debug('RabbitPublisherService::publish - message published to QUEUE');
             } catch (AMQPRuntimeException $ex) {
-                Log::error($ex);
+                $this->logPublishError($ex);
                 $this->cleanup_connection($connection);
                 usleep(self::WAIT_BEFORE_RECONNECT_uS);
             } catch (RuntimeException $ex) {
-                Log::error($ex);
+                $this->logPublishError($ex);
                 $this->cleanup_connection($connection);
                 usleep(self::WAIT_BEFORE_RECONNECT_uS);
             } catch (Exception $ex) {
-                Log::error($ex);
+                $this->logPublishError($ex);
                 $this->cleanup_connection($connection);
                 usleep(self::WAIT_BEFORE_RECONNECT_uS);
             }

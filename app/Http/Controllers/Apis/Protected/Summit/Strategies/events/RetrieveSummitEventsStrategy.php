@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\FiltersParams;
+use utils\FiltersParams;
 use App\Rules\Boolean;
 use libs\utils\PaginationValidationRules;
 use models\exceptions\ValidationException;

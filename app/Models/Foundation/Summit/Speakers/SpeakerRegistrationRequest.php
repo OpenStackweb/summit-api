@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use models\main\Member;
 use models\utils\RandomGenerator;
 use models\utils\SilverstripeBaseModel;

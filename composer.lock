@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "fa5db4a4a78b3c23320851bfc70e3019",
+    "content-hash": "47ab6f8a1e092da7da5d8be13a6ca228",
     "packages": [
         {
             "name": "affinipay/chargeio-php",
@@ -2200,6 +2200,54 @@
                 "source": "https://github.com/googleapis/php-jwt/tree/v7.2.1"
             },
             "time": "2026-09-28T17:51:46+00:00"
+        },
+        {
+            "name": "fntechgit/base-api-utils-lv",
+            "version": "v1.0.0-beta.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/fntechgit/base-api-utils-lv.git",
+                "reference": "989d375ff5847c2d4eb2a76bc64bf60badb3ef39"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/989d375ff5847c2d4eb2a76bc64bf60badb3ef39",
+                "reference": "989d375ff5847c2d4eb2a76bc64bf60badb3ef39",
+                "shasum": ""
+            },
+            "require": {
+                "doctrine/orm": "^3.3",
+                "illuminate/http": "^12.0|^13.0",
+                "illuminate/support": "^12.0|^13.0",
+                "illuminate/validation": "^12.0|^13.0",
+                "php": "^8.3",
+                "symfony/polyfill-intl-idn": "^1.27"
+            },
+            "require-dev": {
+                "ext-pdo_sqlite": "*",
+                "orchestra/testbench": "^10.0|^11.0",
+                "phpunit/phpunit": "^11.5|^12.0",
+                "symfony/cache": "^7.0"
+            },
+            "type": "library",
+            "autoload": {
+                "files": [
+                    "src/helpers.php"
+                ],
+                "classmap": [
+                    "src/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "Apache-2.0"
+            ],
+            "description": "Shared API utilities (filters, ordering, pagination) for FN Laravel + Doctrine services",
+            "support": {
+                "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.1"
+            },
+            "time": "2026-12-09T03:02:32+00:00"
         },
         {
             "name": "fruitcake/php-cors",
@@ -14397,7 +14445,8 @@
     "aliases": [],
     "minimum-stability": "dev",
     "stability-flags": {
-        "affinipay/chargeio-php": 20
+        "affinipay/chargeio-php": 20,
+        "fntechgit/base-api-utils-lv": 10
     },
     "prefer-stable": true,
     "prefer-lowest": false,
@@ -14413,6 +14462,6 @@
         "ext-redis": "*",
         "ext-apcu": "*"
     },
-    "platform-dev": [],
-    "plugin-api-version": "2.6.0"
+    "platform-dev": {},
+    "plugin-api-version": "2.9.0"
 }

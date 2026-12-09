@@ -12,8 +12,8 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\DoctrineInFilterMapping;
-use App\Http\Utils\Filters\DoctrineNotInFilterMapping;
+use utils\DoctrineInFilterMapping;
+use utils\DoctrineNotInFilterMapping;
 use Doctrine\ORM\QueryBuilder;
 use Illuminate\Support\Facades\Log;
 use models\main\Member;

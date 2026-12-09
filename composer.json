@@ -27,6 +27,7 @@
         "eluceo/ical": "^0.15.0",
         "ezyang/htmlpurifier": "v4.17.0",
         "firebase/php-jwt": "v7.2.1",
+        "fntechgit/base-api-utils-lv": "^1.0@beta",
         "glenscott/url-normalizer": "^1.4",
         "google/apiclient": "^2.2",
         "guzzlehttp/guzzle": "7.16.1",

@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\DoctrineInFilterMapping;
+use utils\DoctrineInFilterMapping;
 use App\Models\Foundation\Summit\Repositories\ISummitAttendeeNoteRepository;
 use App\Repositories\SilverStripeDoctrineRepository;
 use Doctrine\ORM\QueryBuilder;

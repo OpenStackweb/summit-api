@@ -12,10 +12,12 @@
 * limitations under the License.
 **/
 
+use Libs\ModelSerializers\IModelSerializable;
+
 /**
 * Interface IEntity
 */
-interface IEntity {
+interface IEntity extends IModelSerializable {
 	/**
 	 * @return int
 	*/

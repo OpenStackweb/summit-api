@@ -12,9 +12,9 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\DoctrineInFilterMapping;
-use App\Http\Utils\Filters\DoctrineNotInFilterMapping;
-use App\libs\Utils\PunnyCodeHelper;
+use utils\DoctrineInFilterMapping;
+use utils\DoctrineNotInFilterMapping;
+use utils\PunnyCodeHelper;
 use App\Repositories\SilverStripeDoctrineRepository;
 use Doctrine\ORM\Query\ResultSetMappingBuilder;
 use Illuminate\Support\Facades\Log;

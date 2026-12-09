@@ -133,6 +133,7 @@ use App\ModelSerializers\UserStorySerializer;
 use Illuminate\Support\Facades\App;
 use Libs\ModelSerializers\AbstractSerializer;
 use Libs\ModelSerializers\IModelSerializer;
+use Libs\ModelSerializers\ISerializerRegistry;
 use models\oauth2\IResourceServerContext;
 use ModelSerializers\ChatTeams\ChatTeamInvitationSerializer;
 use ModelSerializers\ChatTeams\ChatTeamMemberSerializer;
@@ -150,7 +151,7 @@ use ModelSerializers\Locations\SummitVenueSerializer;
  * Class SerializerRegistry
  * @package ModelSerializers
  */
-final class SerializerRegistry
+final class SerializerRegistry implements ISerializerRegistry
 {
     /**
      * @var SerializerRegistry

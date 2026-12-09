@@ -12,8 +12,8 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\DoctrineInFilterMapping;
-use App\Http\Utils\Filters\DoctrineNotInFilterMapping;
+use utils\DoctrineInFilterMapping;
+use utils\DoctrineNotInFilterMapping;
 use App\Repositories\SilverStripeDoctrineRepository;
 use Doctrine\ORM\QueryBuilder;
 use models\summit\IRSVPRepository;

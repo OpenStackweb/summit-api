@@ -13,7 +13,7 @@
  **/
 
 use App\Events\PaymentSummitRegistrationOrderConfirmed;
-use App\libs\Utils\PunnyCodeHelper;
+use utils\PunnyCodeHelper;
 use App\Models\Utils\Traits\FinancialTrait;
 use App\Services\Apis\IPaymentGatewayAPI;
 use Doctrine\Common\Collections\Criteria;

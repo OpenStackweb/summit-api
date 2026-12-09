@@ -1,7 +1,7 @@
 <?php namespace App\Repositories\Summit;
 
-use App\Http\Utils\Filters\DoctrineInFilterMapping;
-use App\Http\Utils\Filters\DoctrineNotInFilterMapping;
+use utils\DoctrineInFilterMapping;
+use utils\DoctrineNotInFilterMapping;
 use App\Models\Foundation\Summit\Events\RSVP\Repositories\IRSVPInvitationRepository;
 use App\Models\Foundation\Summit\Events\RSVP\RSVPInvitation;
 use App\Repositories\SilverStripeDoctrineRepository;

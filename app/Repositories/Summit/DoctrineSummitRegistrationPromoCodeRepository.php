@@ -12,9 +12,9 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\SQL\SQLInFilterMapping;
-use App\Http\Utils\Filters\SQL\SQLInstanceOfFilterMapping;
-use App\Http\Utils\Filters\SQL\SQLNotInFilterMapping;
+use utils\SQLInFilterMapping;
+use utils\SQLInstanceOfFilterMapping;
+use utils\SQLNotInFilterMapping;
 use App\Repositories\SilverStripeDoctrineRepository;
 use Doctrine\ORM\Query\Expr\Join;
 use Doctrine\ORM\QueryBuilder;

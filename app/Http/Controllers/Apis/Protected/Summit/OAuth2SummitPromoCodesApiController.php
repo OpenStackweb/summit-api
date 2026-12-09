@@ -15,7 +15,7 @@
 use App\Http\Exceptions\HTTP403ForbiddenException;
 use App\Http\Utils\BooleanCellFormatter;
 use App\Http\Utils\EpochCellFormatter;
-use App\Http\Utils\Filters\FiltersParams;
+use utils\FiltersParams;
 use App\Jobs\Emails\Registration\PromoCodes\SponsorPromoCodeEmail;
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\PromoCodes\PromoCodesConstants;

@@ -20,12 +20,14 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\ServiceProvider;
+use Libs\ModelSerializers\ISerializerRegistry;
 use libs\utils\ICacheService;
 use models\exceptions\ValidationException;
 use models\main\ChatTeamPermission;
 use models\main\PushNotificationMessagePriority;
 use models\oauth2\IResourceServerContext;
 use models\oauth2\ResourceServerContext;
+use ModelSerializers\SerializerRegistry;
 use Sokil\IsoCodes\IsoCodesFactory;
 /**
  * Class AppServiceProvider
@@ -741,6 +743,9 @@ class AppServiceProvider extends ServiceProvider
             // bind facade accesor with singleton instance
             return $app->make(IResourceServerContext::class);
         });
+
+        // utils\PagingResponse (fntechgit/base-api-utils-lv) resolves the serializer registry from the container
+        App::singleton(ISerializerRegistry::class, fn() => SerializerRegistry::getInstance());
 
         App::singleton('App\Models\ResourceServer\IAccessTokenService', 'App\Models\ResourceServer\AccessTokenService');
         App::singleton('App\Models\ResourceServer\IApi', 'models\\resource_server\\Api');

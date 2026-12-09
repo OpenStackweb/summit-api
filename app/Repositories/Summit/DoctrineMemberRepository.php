@@ -12,11 +12,11 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\DoctrineInFilterMapping;
-use App\Http\Utils\Filters\DoctrineNotInFilterMapping;
-use App\Http\Utils\Filters\SQL\SQLInFilterMapping;
-use App\Http\Utils\Filters\SQL\SQLNotInFilterMapping;
-use App\libs\Utils\PunnyCodeHelper;
+use utils\DoctrineInFilterMapping;
+use utils\DoctrineNotInFilterMapping;
+use utils\SQLInFilterMapping;
+use utils\SQLNotInFilterMapping;
+use utils\PunnyCodeHelper;
 use Doctrine\ORM\QueryBuilder;
 use Illuminate\Support\Facades\Log;
 use libs\utils\TextUtils;

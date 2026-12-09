@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\FiltersParams;
+use utils\FiltersParams;
 use App\ModelSerializers\SerializerUtils;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Request;

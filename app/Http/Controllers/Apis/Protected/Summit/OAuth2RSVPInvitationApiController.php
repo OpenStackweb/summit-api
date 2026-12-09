@@ -15,7 +15,7 @@
 use App\Http\Controllers\Utils\Assertions;
 use App\Http\Utils\BooleanCellFormatter;
 use App\Http\Utils\EpochCellFormatter;
-use App\Http\Utils\Filters\FiltersParams;
+use utils\FiltersParams;
 use App\Jobs\Emails\InviteAttendeeTicketEditionMail;
 use App\Jobs\Emails\Registration\Attendees\GenericSummitAttendeeEmail;
 use App\Jobs\Emails\Schedule\RSVP\ReRSVPInviteEmail;

@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\DoctrineNotInFilterMapping;
+use utils\DoctrineNotInFilterMapping;
 use App\Models\Foundation\Summit\Repositories\ISummitTrackRepository;
 use App\Repositories\SilverStripeDoctrineRepository;
 use Doctrine\ORM\Tools\Pagination\Paginator;

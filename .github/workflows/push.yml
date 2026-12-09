@@ -195,6 +195,11 @@ jobs:
                   php-version: ${{ env.PHP_VERSION }}
                   extensions: pdo_mysql, mbstring, exif, pcntl, bcmath, sockets, gettext, apcu, redis, igbinary, memcached
 
+            # The upload integrity tests under tests/Unit/Services/ run qpdf on PDF fixtures.
+            - name: Install qpdf
+              if: matrix.suite.name == 'Services'
+              run: sudo apt-get update && sudo apt-get install -y qpdf
+
             - name: Install dependencies
               uses: ramsey/composer-install@v3
               env:

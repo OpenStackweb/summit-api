@@ -23,6 +23,8 @@ use App\Services\FileSystem\IFileDownloadStrategy;
 use App\Services\FileSystem\IFileUploadStrategy;
 use App\Services\FileSystem\S3\S3StorageFileDownloadStrategy;
 use App\Services\FileSystem\S3\S3StorageFileUploadStrategy;
+use App\Services\FileSystem\UploadIntegrity\IUploadIntegrityValidator;
+use App\Services\FileSystem\UploadIntegrity\UploadIntegrityValidator;
 use App\Services\ISummitRSVPInvitationService;
 use App\Services\Model\AllowedEmailDomainsLookupBuilder;
 use App\Services\Model\AttendeeService;
@@ -192,6 +194,8 @@ final class ModelServicesProvider extends ServiceProvider
         App::singleton(ISpeakerService::class, SpeakerService::class);
 
         App::singleton(ISubmitterService::class, SubmitterService::class);
+
+        App::singleton(IUploadIntegrityValidator::class, UploadIntegrityValidator::class);
 
         App::singleton(IPresentationService::class, PresentationService::class);
 

@@ -31,7 +31,8 @@ RUN apt-get install -y \
     g++\
     gpg \
     gettext \
-    libmagickwand-dev
+    libmagickwand-dev \
+    qpdf
 
 
 

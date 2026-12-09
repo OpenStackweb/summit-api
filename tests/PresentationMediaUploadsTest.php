@@ -12,7 +12,10 @@
  * limitations under the License.
  **/
 
+use App\Models\Foundation\Summit\Factories\PresentationMediaUploadFactory;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Storage;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use models\summit\SummitMediaFileType;
 use Doctrine\Persistence\ObjectRepository;
@@ -126,5 +129,118 @@ class PresentationMediaUploadsTest
         $response = json_decode($content, true);
 
         $this->assertTrue(isset($response['public_url']));
+    }
+
+    private const LOCKED_DECK_PATH = 'upload/abc/deck.pptx';
+
+    private const LOCKED_DECK_MESSAGE = 'File deck.pptx is protected (password or rights management) or not a valid .pptx file.';
+
+    /**
+     * Turns the upload integrity check on, puts a password-protected deck on the upload
+     * disk as a chunked upload leaves it, and adds a media upload type that takes .pptx.
+     */
+    private function stageLockedDeck(): SummitMediaUploadType
+    {
+        Config::set('file_upload.integrity_check.mode', 'enforce');
+        Config::set('file_upload.storage_driver', 'local');
+        Storage::fake('local');
+        Storage::disk('local')->put(self::LOCKED_DECK_PATH, file_get_contents(__DIR__ . '/Unit/Services/UploadIntegrity/fixtures/locked.pptx'));
+
+        $media_file_type = new SummitMediaFileType();
+        $media_file_type->setName("PPTX_".rand(1, 100));
+        $media_file_type->setDescription("PPTX");
+        $media_file_type->setAllowedExtensions("PPTX");
+        self::$em->persist($media_file_type);
+
+        $deck_type = new SummitMediaUploadType();
+        $deck_type->setType($media_file_type);
+        $deck_type->setName('DECK');
+        $deck_type->setDescription("DECK");
+        $deck_type->setMaxSize(2048);
+        $deck_type->setMinUploadsQty(0);
+        $deck_type->setMaxUploadsQty(4);
+        $deck_type->setPrivateStorageType(\App\Models\Utils\IStorageTypesConstants::Local);
+        $deck_type->setPublicStorageType(\App\Models\Utils\IStorageTypesConstants::Local);
+        $deck_type->addPresentationType(self::$presentation->getType());
+        self::$summit->addMediaUploadType($deck_type);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        return $deck_type;
+    }
+
+    public function testAddMediaUploadRejectsAPasswordProtectedDeck(){
+        $deck_type = $this->stageLockedDeck();
+
+        $params = [
+            'id' => self::$summit->getId(),
+            'presentation_id' => self::$presentation->getId(),
+        ];
+
+        $headers = [
+            "HTTP_Authorization" => " Bearer " . $this->access_token,
+        ];
+
+        $payload = [
+            'media_upload_type_id' => $deck_type->getId(),
+            'filepath' => self::LOCKED_DECK_PATH,
+        ];
+
+        $response = $this->action
+        (
+            "POST",
+            "OAuth2PresentationApiController@addPresentationMediaUpload",
+            $params,
+            $payload,
+            [],
+            [],
+            $headers,
+            json_encode($payload)
+        );
+
+        $this->assertResponseStatus(412);
+        $this->assertSame([self::LOCKED_DECK_MESSAGE], json_decode($response->getContent(), true)['errors']);
+    }
+
+    public function testUpdateMediaUploadRejectsAPasswordProtectedDeck(){
+        $deck_type = $this->stageLockedDeck();
+
+        $media_upload = PresentationMediaUploadFactory::build([
+            'media_upload_type' => $deck_type,
+            'presentation' => self::$presentation,
+            'file_name' => 'first.pptx',
+        ]);
+        self::$presentation->addMediaUpload($media_upload);
+        self::$em->persist(self::$presentation);
+        self::$em->flush();
+
+        $params = [
+            'id' => self::$summit->getId(),
+            'presentation_id' => self::$presentation->getId(),
+            'media_upload_id' => $media_upload->getId(),
+        ];
+
+        $headers = [
+            "HTTP_Authorization" => " Bearer " . $this->access_token,
+        ];
+
+        $payload = [
+            'filepath' => self::LOCKED_DECK_PATH,
+        ];
+
+        $response = $this->action
+        (
+            "PUT",
+            "OAuth2PresentationApiController@updatePresentationMediaUpload",
+            $params,
+            $payload,
+            [],
+            [],
+            $headers,
+            json_encode($payload)
+        );
+
+        $this->assertResponseStatus(412);
+        $this->assertSame([self::LOCKED_DECK_MESSAGE], json_decode($response->getContent(), true)['errors']);
     }
 }

@@ -77687,12 +77687,14 @@
                         "type": "integer"
                     },
                     "start_date": {
-                        "description": "Start date (Unix timestamp)",
-                        "type": "integer"
+                        "description": "Start date (Unix timestamp); set to null together with end_date on an unpublished event to clear schedule dates (summit admins only)",
+                        "type": "integer",
+                        "nullable": true
                     },
                     "end_date": {
-                        "description": "End date (Unix timestamp)",
-                        "type": "integer"
+                        "description": "End date (Unix timestamp); set to null together with start_date on an unpublished event to clear schedule dates (summit admins only)",
+                        "type": "integer",
+                        "nullable": true
                     },
                     "duration": {
                         "description": "Duration in seconds",
@@ -77821,12 +77823,14 @@
                                     "type": "integer"
                                 },
                                 "start_date": {
-                                    "description": "Start date (Unix timestamp)",
-                                    "type": "integer"
+                                    "description": "Start date (Unix timestamp); set to null with end_date on an unpublished event to clear schedule dates",
+                                    "type": "integer",
+                                    "nullable": true
                                 },
                                 "end_date": {
-                                    "description": "End date (Unix timestamp)",
-                                    "type": "integer"
+                                    "description": "End date (Unix timestamp); set to null with start_date on an unpublished event to clear schedule dates",
+                                    "type": "integer",
+                                    "nullable": true
                                 }
                             },
                             "type": "object"

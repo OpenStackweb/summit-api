@@ -94,6 +94,7 @@ class Kernel extends HttpKernel
         'auth.user'        => \App\Http\Middleware\UserAuthEndpoint::class,
         'server.timing.doctrine' => \App\Http\Middleware\ServerTimingDoctrine::class,
         'memory.footprint' => \App\Http\Middleware\MemoryFootprintMiddleware::class,
+        'public.member.directory' => \App\Http\Middleware\PublicMemberDirectoryMiddleware::class,
 
     ];
 

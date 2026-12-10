@@ -63,7 +63,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
         path: '/api/public/v1/members',
         operationId: 'getAllMembersPublic',
         summary: 'Get all members',
-        description: 'Returns a paginated list of members with optional filtering, sorting and search capabilities',
+        description: 'Returns a paginated list of members with optional filtering, sorting and search capabilities. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.',
         tags: ['Members (Public)', 'Public'],
         parameters: [
             new OA\Parameter(name: 'page', in: 'query', required: false, description: 'Page number', schema: new OA\Schema(type: 'integer', default: 1)),
@@ -79,7 +79,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
                 content: new OA\JsonContent(ref: '#/components/schemas/PaginatedMembersResponse')
             ),
             new OA\Response(response: Response::HTTP_BAD_REQUEST, description: 'Bad request'),
-            new OA\Response(response: Response::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
+            new OA\Response(response: Response::HTTP_NOT_FOUND, description: 'Public member directory disabled (PUBLIC_MEMBER_DIRECTORY_ENABLED=false)'),
         ]
     )]
     #[OA\Get(
@@ -179,7 +179,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
         path: '/api/public/v1/members/all/companies',
         operationId: 'getAllMemberCompanies',
         summary: 'Get all member companies',
-        description: 'Returns a paginated list of companies from member profiles',
+        description: 'Returns a paginated list of companies from member profiles. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.',
         tags: ['Members (Public)', 'Public'],
         parameters: [
             new OA\Parameter(name: 'page', in: 'query', required: false, description: 'Page number', schema: new OA\Schema(type: 'integer', default: 1)),
@@ -194,7 +194,33 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
                 content: new OA\JsonContent(ref: '#/components/schemas/PaginatedMemberCompaniesResponse')
             ),
             new OA\Response(response: Response::HTTP_BAD_REQUEST, description: 'Bad request'),
+            new OA\Response(response: Response::HTTP_NOT_FOUND, description: 'Public member directory disabled (PUBLIC_MEMBER_DIRECTORY_ENABLED=false)'),
+        ]
+    )]
+    #[OA\Get(
+        path: '/api/v1/members/all/companies',
+        operationId: 'getAllMemberCompaniesAuthenticated',
+        summary: 'Get all member companies',
+        description: 'Returns a paginated list of companies from member profiles',
+        tags: ['Members'],
+        security: [['members_oauth2' => [
+            MemberScopes::ReadMemberData,
+        ]]],
+        parameters: [
+            new OA\Parameter(name: 'page', in: 'query', required: false, description: 'Page number', schema: new OA\Schema(type: 'integer', default: 1)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, description: 'Items per page', schema: new OA\Schema(type: 'integer', default: 10, maximum: 100)),
+            new OA\Parameter(name: 'filter', in: 'query', required: false, description: 'Filter by company', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'order', in: 'query', required: false, description: 'Order by company', schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(
+                response: Response::HTTP_OK,
+                description: 'Successful operation',
+                content: new OA\JsonContent(ref: '#/components/schemas/PaginatedMemberCompaniesResponse')
+            ),
+            new OA\Response(response: Response::HTTP_BAD_REQUEST, description: 'Bad request'),
             new OA\Response(response: Response::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
+            new OA\Response(response: Response::HTTP_FORBIDDEN, description: 'Forbidden: the token lacks the members/read scope'),
         ]
     )]
     public function getAllCompanies()
@@ -340,7 +366,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
         path: '/api/public/v1/members/{member_id}',
         operationId: 'getMemberById',
         summary: 'Get member by ID',
-        description: 'Returns a member profile by ID',
+        description: 'Returns a member profile by ID. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.',
         tags: ['Members (Public)', 'Public'],
         parameters: [
             new OA\Parameter(name: 'member_id', in: 'path', required: true, description: 'Member ID', schema: new OA\Schema(type: 'integer')),
@@ -352,8 +378,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
                 description: 'Successful operation',
                 content: new OA\JsonContent(ref: '#/components/schemas/Member')
             ),
-            new OA\Response(response: Response::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
-            new OA\Response(response: Response::HTTP_NOT_FOUND, description: 'Member not found'),
+            new OA\Response(response: Response::HTTP_NOT_FOUND, description: 'Member not found, or public member directory disabled (PUBLIC_MEMBER_DIRECTORY_ENABLED=false)'),
         ]
     )]
     public function getById($member_id)

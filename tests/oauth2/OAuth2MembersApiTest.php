@@ -765,10 +765,32 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         return array_merge(self::PublicMemberRoutes, ['/api/public/v1/members/' . self::$member->getId()]);
     }
 
+    /**
+     * Loads config/members.php with $name absent from every source env() reads
+     * (putenv, $_ENV, $_SERVER), then puts back whatever the environment held.
+     */
+    private static function loadMembersConfigWithoutEnv(string $name): array
+    {
+        $saved_getenv = getenv($name);
+        $had_env = array_key_exists($name, $_ENV);
+        $saved_env = $_ENV[$name] ?? null;
+        $had_server = array_key_exists($name, $_SERVER);
+        $saved_server = $_SERVER[$name] ?? null;
+
+        putenv($name);
+        unset($_ENV[$name], $_SERVER[$name]);
+        try {
+            return require config_path('members.php');
+        } finally {
+            if ($saved_getenv !== false) putenv("{$name}={$saved_getenv}");
+            if ($had_env) $_ENV[$name] = $saved_env;
+            if ($had_server) $_SERVER[$name] = $saved_server;
+        }
+    }
+
     public function testPublicMemberDirectoryIsOffWhenTheFlagIsUnset()
     {
-        $this->assertFalse(getenv('PUBLIC_MEMBER_DIRECTORY_ENABLED'), 'precondition: the flag is not set in this environment');
-        $defaults = require config_path('members.php');
+        $defaults = self::loadMembersConfigWithoutEnv('PUBLIC_MEMBER_DIRECTORY_ENABLED');
         $this->assertFalse($defaults['public_directory_enabled']);
 
         Config::set('members.public_directory_enabled', $defaults['public_directory_enabled']);

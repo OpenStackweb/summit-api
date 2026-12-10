@@ -15,7 +15,7 @@
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISelectionPlanRepository;
 use App\Models\Foundation\Summit\SelectionPlan;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use Exception;
 use Illuminate\Http\Request as LaravelRequest;

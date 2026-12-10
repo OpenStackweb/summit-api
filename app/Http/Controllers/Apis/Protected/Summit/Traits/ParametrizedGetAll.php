@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use http\Env\Response;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Session;

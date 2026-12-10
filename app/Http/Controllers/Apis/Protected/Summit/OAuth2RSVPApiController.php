@@ -15,7 +15,7 @@
 use App\Http\Controllers\Utils\Assertions;
 use App\Http\Utils\EpochCellFormatter;
 use App\Models\Foundation\Main\IGroup;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ISummitRSVPService;
 use Illuminate\Http\Response;

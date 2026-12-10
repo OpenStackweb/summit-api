@@ -19,7 +19,7 @@ use App\Models\Foundation\Summit\Repositories\ISponsorExtraQuestionTypeRepositor
 use App\Models\Foundation\Summit\Repositories\ISponsorMaterialRepository;
 use App\Models\Foundation\Summit\Repositories\ISponsorRepository;
 use App\Models\Foundation\Summit\Repositories\ISponsorSocialNetworkRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use Illuminate\Http\Request as LaravelRequest;
 use Illuminate\Http\Response;

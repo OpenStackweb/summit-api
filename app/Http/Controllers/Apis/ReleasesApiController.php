@@ -13,7 +13,7 @@
  **/
 
 use App\Models\Foundation\Software\Repositories\IOpenStackReleaseRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use Illuminate\Support\Facades\Log;
 use models\oauth2\IResourceServerContext;
 use ModelSerializers\SerializerRegistry;

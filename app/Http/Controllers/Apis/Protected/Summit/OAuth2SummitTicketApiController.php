@@ -18,7 +18,7 @@ use App\libs\Utils\Doctrine\ReplicaAwareTrait;
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Registration\ISummitExternalRegistrationFeedType;
 use App\ModelSerializers\ISummitAttendeeTicketSerializerTypes;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Rules\Boolean;
 use App\Security\SummitScopes;
 use App\Services\Model\ISummitOrderService;

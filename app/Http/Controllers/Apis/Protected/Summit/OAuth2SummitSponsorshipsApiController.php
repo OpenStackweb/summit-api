@@ -15,7 +15,7 @@
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipAddOnRepository;
 use App\Models\Foundation\Summit\Repositories\ISummitSponsorshipRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ISummitSponsorshipService;
 use Illuminate\Http\JsonResponse;

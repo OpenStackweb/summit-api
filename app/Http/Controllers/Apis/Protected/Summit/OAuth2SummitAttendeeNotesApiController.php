@@ -15,7 +15,7 @@
 use App\Http\Utils\EpochCellFormatter;
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISummitAttendeeNoteRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\IAttendeeService;
 use models\oauth2\IResourceServerContext;

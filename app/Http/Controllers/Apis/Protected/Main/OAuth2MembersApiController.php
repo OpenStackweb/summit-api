@@ -14,7 +14,7 @@ namespace App\Http\Controllers;
  **/
 
 use App\Models\Foundation\Main\IGroup;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\MemberScopes;
 use App\Services\Model\IMemberService;
 use Illuminate\Http\Response;

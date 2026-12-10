@@ -15,7 +15,7 @@ namespace App\Http\Controllers;
  * limitations under the License.
  **/
 use App\Models\Foundation\Summit\Repositories\ISummitBadgeTypeRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Services\Model\ISummitBadgeTypeService;
 use App\Models\Foundation\Main\IGroup;
 use App\Security\SummitScopes;

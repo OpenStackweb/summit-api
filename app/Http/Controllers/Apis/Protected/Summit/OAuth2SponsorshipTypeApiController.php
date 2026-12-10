@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 use App\Models\Foundation\Summit\Repositories\ISponsorshipTypeRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ISponsorshipTypeService;
 use Illuminate\Support\Facades\Config;

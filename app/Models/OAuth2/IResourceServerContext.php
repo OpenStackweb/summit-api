@@ -11,13 +11,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use libs\oauth2\IBaseResourceServerContext;
 use models\main\Member;
 /**
  * Interface IResourceServerContext
  * Current Request OAUTH2 security context
  * @package oauth2
  */
-interface IResourceServerContext
+interface IResourceServerContext extends IBaseResourceServerContext
 {
 
     const UserId = 'user_id';

@@ -14,6 +14,7 @@
 use App\Models\Foundation\Main\IGroup;
 use models\main\Group;
 use models\main\LegalAgreement;
+use Illuminate\Support\Facades\Config;
 use Mockery;
 use DateTime;
 /**
@@ -536,6 +537,8 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
     }
 
     public function testGetMemberById(){
+        // getById exists only on the public route, which the directory flag turns off by default
+        Config::set('members.public_directory_enabled', true);
         $params = [
             'member_id' => self::$member->getId(),
         ];
@@ -750,5 +753,102 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         $this->assertResponseStatus(201);
         $member = json_decode($content);
         $this->assertNotNull($member);
+    }
+
+    private const PublicMemberRoutes = [
+        '/api/public/v1/members',
+        '/api/public/v1/members/all/companies',
+    ];
+
+    private function publicMemberRoutes(): array
+    {
+        return array_merge(self::PublicMemberRoutes, ['/api/public/v1/members/' . self::$member->getId()]);
+    }
+
+    /**
+     * Loads config/members.php with $name absent from every source env() reads
+     * (putenv, $_ENV, $_SERVER), then puts back whatever the environment held.
+     */
+    private static function loadMembersConfigWithoutEnv(string $name): array
+    {
+        $saved_getenv = getenv($name);
+        $had_env = array_key_exists($name, $_ENV);
+        $saved_env = $_ENV[$name] ?? null;
+        $had_server = array_key_exists($name, $_SERVER);
+        $saved_server = $_SERVER[$name] ?? null;
+
+        putenv($name);
+        unset($_ENV[$name], $_SERVER[$name]);
+        try {
+            return require config_path('members.php');
+        } finally {
+            if ($saved_getenv !== false) putenv("{$name}={$saved_getenv}");
+            if ($had_env) $_ENV[$name] = $saved_env;
+            if ($had_server) $_SERVER[$name] = $saved_server;
+        }
+    }
+
+    public function testPublicMemberDirectoryIsOffWhenTheFlagIsUnset()
+    {
+        $defaults = self::loadMembersConfigWithoutEnv('PUBLIC_MEMBER_DIRECTORY_ENABLED');
+        $this->assertFalse($defaults['public_directory_enabled']);
+
+        Config::set('members.public_directory_enabled', $defaults['public_directory_enabled']);
+
+        foreach ($this->publicMemberRoutes() as $route) {
+            $response = $this->call('GET', $route);
+            $this->assertEquals(404, $response->getStatusCode(), $route);
+        }
+    }
+
+    public function testPublicMemberDirectoryIsOffWhenTheFlagIsFalse()
+    {
+        Config::set('members.public_directory_enabled', false);
+
+        foreach ($this->publicMemberRoutes() as $route) {
+            $response = $this->call('GET', $route, ['filter' => ['first_name==' . self::$member->getFirstName()]]);
+            $this->assertEquals(404, $response->getStatusCode(), $route);
+            $this->assertStringNotContainsString(self::$member->getFirstName(), $response->getContent(), $route);
+        }
+    }
+
+    public function testPublicMemberDirectoryWorksWhenTheFlagIsTrue()
+    {
+        Config::set('members.public_directory_enabled', true);
+
+        foreach ($this->publicMemberRoutes() as $route) {
+            $response = $this->call('GET', $route);
+            $this->assertEquals(200, $response->getStatusCode(), $route . ' ' . $response->getContent());
+        }
+
+        $response = $this->call('GET', '/api/public/v1/members/' . self::$member->getId());
+        $this->assertEquals(self::$member->getId(), json_decode($response->getContent())->id);
+    }
+
+    public function testGetMemberCompaniesWithAccessToken()
+    {
+        Config::set('members.public_directory_enabled', false);
+
+        $response = $this->call(
+            'GET',
+            '/api/v1/members/all/companies',
+            ['filter' => ['company@@FN'], 'order' => '+company'],
+            [],
+            [],
+            $this->getAuthHeaders()
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $companies = json_decode($response->getContent());
+        $this->assertEquals(1, $companies->total);
+        $this->assertEquals('FNTECH', $companies->data[0]->company);
+    }
+
+    public function testGetMemberCompaniesWithoutAccessTokenIsRejected()
+    {
+        $response = $this->call('GET', '/api/v1/members/all/companies');
+
+        // the bearer token validator refuses a request without a token as invalid_request
+        $this->assertEquals(400, $response->getStatusCode(), $response->getContent());
     }
 }

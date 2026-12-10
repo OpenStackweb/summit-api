@@ -16,7 +16,7 @@ use Illuminate\Http\Response;
 use OpenApi\Attributes as OA;
 use App\Models\Foundation\Summit\Repositories\ISummitProposedScheduleAllowedDayRepository;
 use App\Models\Foundation\Summit\Repositories\ISummitProposedScheduleAllowedLocationRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Services\Model\ISummitProposedScheduleAllowedLocationService;
 use models\oauth2\IResourceServerContext;
 use models\summit\ISummitRepository;

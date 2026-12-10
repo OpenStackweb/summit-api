@@ -17,7 +17,7 @@ use App\Http\Utils\EpochCellFormatter;
 use App\Http\Utils\MultipartFormDataCleaner;
 use App\libs\Utils\Doctrine\ReplicaAwareTrait;
 use App\Models\Foundation\Main\IGroup;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\MemberScopes;
 use App\Security\SummitScopes;
 use OpenApi\Attributes as OA;

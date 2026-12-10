@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use models\summit\Summit;
 use models\utils\IEntity;
 use ModelSerializers\SerializerRegistry;

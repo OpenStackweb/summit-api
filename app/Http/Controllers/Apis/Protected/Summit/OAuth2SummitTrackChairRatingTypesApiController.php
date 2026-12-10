@@ -15,7 +15,7 @@
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\IPresentationTrackChairRatingTypeRepository;
 use App\Models\Foundation\Summit\Repositories\ISelectionPlanRepository;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ITrackChairRankingService;
 use Illuminate\Http\Response;

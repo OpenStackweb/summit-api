@@ -16,7 +16,7 @@ namespace App\Http\Controllers;
  **/
 
 use App\Models\Foundation\Main\IGroup;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use models\main\ITagRepository;
 use models\oauth2\IResourceServerContext;

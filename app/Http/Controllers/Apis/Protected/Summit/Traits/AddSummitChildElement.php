@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use Illuminate\Support\Facades\Request;
 use Illuminate\Support\Facades\Validator;
 use models\summit\Summit;

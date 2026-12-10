@@ -14,7 +14,7 @@
 
 use App\Models\Exceptions\AuthzException;
 use App\Models\Foundation\Main\IGroup;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use App\Services\Model\ISummitSelectedPresentationListService;
 use Illuminate\Http\Response;

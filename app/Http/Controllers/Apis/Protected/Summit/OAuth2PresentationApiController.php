@@ -21,7 +21,7 @@ use App\Jobs\VideoStreamUrlMUXProcessingForSummitJob;
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISummitPresentationCommentRepository;
 use App\Models\Foundation\Summit\SelectionPlan;
-use App\ModelSerializers\SerializerUtils;
+use Libs\ModelSerializers\SerializerUtils;
 use App\Security\SummitScopes;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request as LaravelRequest;

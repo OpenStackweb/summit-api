@@ -16,6 +16,7 @@ use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISelectionPlanRepository;
 use App\Models\Foundation\Summit\SelectionPlan;
 use Libs\ModelSerializers\SerializerUtils;
+use App\Security\SpeakerEmailAccess;
 use App\Security\SummitScopes;
 use Exception;
 use Illuminate\Http\Request as LaravelRequest;
@@ -252,14 +253,14 @@ final class OAuth2SummitSpeakersApiController extends OAuth2ProtectedController
             ),
             new OA\Parameter(
                 name: 'filter',
-                description: 'Filter by id, not_id, first_name, last_name, email, full_name, member_id, member_user_external_id, has_pending_presentations, has_accepted_presentations, has_alternate_presentations, has_rejected_presentations, has_published_presentations, presentations_track_id, presentations_track_group_id, presentations_selection_plan_id, presentations_type_id, presentations_title, presentations_abstract, presentations_submitter_full_name, presentations_submitter_email, has_media_upload_with_type, has_not_media_upload_with_type. Operands supported: == (equal), @@ (contains), =@ (starts with).',
+                description: 'Filter by id, not_id, first_name, last_name, full_name, member_id, member_user_external_id, has_pending_presentations, has_accepted_presentations, has_alternate_presentations, has_rejected_presentations, has_published_presentations, presentations_track_id, presentations_track_group_id, presentations_selection_plan_id, presentations_type_id, presentations_title, presentations_abstract, presentations_submitter_full_name, has_media_upload_with_type, has_not_media_upload_with_type. Operands supported: == (equal), @@ (contains), =@ (starts with).',
                 in: 'query',
                 required: false,
                 schema: new OA\Schema(type: 'string')
             ),
             new OA\Parameter(
                 name: 'order',
-                description: 'Order by full_name, first_name, last_name, id, email.',
+                description: 'Order by full_name, first_name, last_name, id.',
                 in: 'query',
                 required: false,
                 schema: new OA\Schema(type: 'string')
@@ -301,21 +302,29 @@ final class OAuth2SummitSpeakersApiController extends OAuth2ProtectedController
         $summit = SummitFinderStrategyFactory::build($this->getRepository(), $this->getResourceServerContext())->find($summit_id);
         if (is_null($summit)) return $this->error404();
 
+        // email is never public (policy/profile-data-handling.md Rule 4). A caller who may not
+        // see it can not filter or sort by it either, because that confirms an address the
+        // response hides: every public route request, and a service token without the email scope.
+        $can_query_by_email = SpeakerEmailAccess::canQueryByEmail($this->resource_server_context);
+
         return $this->_getAll(
-            function () {
-                return \services\model\ISpeakerFilterFields::OPERATORS;
+            function () use ($can_query_by_email) {
+                $operators = \services\model\ISpeakerFilterFields::OPERATORS;
+                if (!$can_query_by_email) unset($operators['email'], $operators['presentations_submitter_email']);
+                return $operators;
             },
             function () {
                 return \services\model\ISpeakerFilterFields::VALIDATION_RULES;
             },
-            function () {
-                return [
+            function () use ($can_query_by_email) {
+                $order_rules = [
                     'full_name',
                     'first_name',
                     'last_name',
                     'id',
-                    'email',
                 ];
+                if ($can_query_by_email) $order_rules[] = 'email';
+                return $order_rules;
             },
             function ($filter) use ($summit) {
                 return $filter;
@@ -960,10 +969,7 @@ final class OAuth2SummitSpeakersApiController extends OAuth2ProtectedController
                 if ($current_member->isAdmin() || $current_member->isSummitAdmin()) {
                     $serializer_type = SerializerRegistry::SerializerType_Admin;
                 }
-            } else if (
-                $this->resource_server_context->getApplicationType() === IResourceServerContext::ApplicationType_Service
-                && in_array(SummitScopes::ReadSpeakersDataEmail, $this->resource_server_context->getCurrentScope())
-            ) {
+            } else if (SpeakerEmailAccess::isServiceWithEmailScope($this->resource_server_context)) {
                 $serializer_type = SerializerRegistry::SerializerType_Admin;
             }
 

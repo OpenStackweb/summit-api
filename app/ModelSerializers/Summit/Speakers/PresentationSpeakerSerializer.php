@@ -350,9 +350,12 @@ class PresentationSpeakerSerializer extends PresentationSpeakerBaseSerializer
     protected function checkDataPermissions(PresentationSpeaker $speaker, array $values):array{
         // permissions check
 
-        if(!$speaker->isPublicProfileShowEmail())
+        // email is never public - see policy/profile-data-handling.md Rule 4. A request without
+        // a validated token gets it blank whatever the target speaker's own account toggle says.
+        if(isset($values['email']))
         {
-            if(isset($values['email'])) $values['email'] = '';
+            $is_anonymous = is_null($this->resource_server_context->getCurrentClientId());
+            if($is_anonymous || !$speaker->isPublicProfileShowEmail()) $values['email'] = '';
         }
 
         // phone_number is never public regardless of the target speaker's own account

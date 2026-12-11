@@ -27,7 +27,29 @@ class RetrievePublishedSummitEventsBySummitStrategy extends RetrieveAllSummitEve
     protected function getValidFilters()
     {
         $valid_filters = parent::getValidFilters();
+        if ($this->isAnonymousRequest()) unset($valid_filters['speaker_email'], $valid_filters['created_by_email']);
         return $valid_filters;
+    }
+
+    /**
+     * @return array
+     */
+    protected function getOrderRules(): array
+    {
+        $order_rules = parent::getOrderRules();
+        if ($this->isAnonymousRequest()) $order_rules = array_values(array_diff($order_rules, ['created_by_email']));
+        return $order_rules;
+    }
+
+    /**
+     * email is never public (policy/profile-data-handling.md Rule 4). A request without a
+     * validated token (every public route request) can not filter or sort by it, because
+     * that confirms an address the response hides.
+     * @return bool
+     */
+    private function isAnonymousRequest(): bool
+    {
+        return is_null($this->resource_server_context->getCurrentClientId());
     }
 
     /**

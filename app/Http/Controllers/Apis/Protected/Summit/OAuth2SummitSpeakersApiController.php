@@ -16,6 +16,7 @@ use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\Repositories\ISelectionPlanRepository;
 use App\Models\Foundation\Summit\SelectionPlan;
 use Libs\ModelSerializers\SerializerUtils;
+use App\Security\SpeakerEmailAccess;
 use App\Security\SummitScopes;
 use Exception;
 use Illuminate\Http\Request as LaravelRequest;
@@ -301,28 +302,28 @@ final class OAuth2SummitSpeakersApiController extends OAuth2ProtectedController
         $summit = SummitFinderStrategyFactory::build($this->getRepository(), $this->getResourceServerContext())->find($summit_id);
         if (is_null($summit)) return $this->error404();
 
-        // email is never public (policy/profile-data-handling.md Rule 4). A request without a
-        // validated token (every public route request) can not filter or sort by it, because
-        // that confirms an address the response hides.
-        $is_anonymous = is_null($this->resource_server_context->getCurrentClientId());
+        // email is never public (policy/profile-data-handling.md Rule 4). A caller who may not
+        // see it can not filter or sort by it either, because that confirms an address the
+        // response hides: every public route request, and a service token without the email scope.
+        $can_query_by_email = SpeakerEmailAccess::canQueryByEmail($this->resource_server_context);
 
         return $this->_getAll(
-            function () use ($is_anonymous) {
+            function () use ($can_query_by_email) {
                 $operators = \services\model\ISpeakerFilterFields::OPERATORS;
-                if ($is_anonymous) unset($operators['email'], $operators['presentations_submitter_email']);
+                if (!$can_query_by_email) unset($operators['email'], $operators['presentations_submitter_email']);
                 return $operators;
             },
             function () {
                 return \services\model\ISpeakerFilterFields::VALIDATION_RULES;
             },
-            function () use ($is_anonymous) {
+            function () use ($can_query_by_email) {
                 $order_rules = [
                     'full_name',
                     'first_name',
                     'last_name',
                     'id',
                 ];
-                if (!$is_anonymous) $order_rules[] = 'email';
+                if ($can_query_by_email) $order_rules[] = 'email';
                 return $order_rules;
             },
             function ($filter) use ($summit) {
@@ -968,10 +969,7 @@ final class OAuth2SummitSpeakersApiController extends OAuth2ProtectedController
                 if ($current_member->isAdmin() || $current_member->isSummitAdmin()) {
                     $serializer_type = SerializerRegistry::SerializerType_Admin;
                 }
-            } else if (
-                $this->resource_server_context->getApplicationType() === IResourceServerContext::ApplicationType_Service
-                && in_array(SummitScopes::ReadSpeakersDataEmail, $this->resource_server_context->getCurrentScope())
-            ) {
+            } else if (SpeakerEmailAccess::isServiceWithEmailScope($this->resource_server_context)) {
                 $serializer_type = SerializerRegistry::SerializerType_Admin;
             }
 

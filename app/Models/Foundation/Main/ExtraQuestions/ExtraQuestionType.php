@@ -373,7 +373,8 @@ abstract class ExtraQuestionType extends SilverstripeBaseModel
 
         foreach($value as $v){
             $nv = $dict[$v] ?? null;
-            if(!empty($nv)){
+            // not empty(): a choice labelled "0" is a legitimate value
+            if(!is_null($nv) && $nv !== ''){
                 $niceValues[] = $nv;
             }
         }

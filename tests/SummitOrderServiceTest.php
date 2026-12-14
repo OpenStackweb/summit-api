@@ -1619,6 +1619,54 @@ CSV;
         $this->assertEquals(implode(',', $expected_value_ids), $answer->getValue());
     }
 
+    public function testTicketCSVExportKeepsChoiceLabelledZeroThroughImport()
+    {
+        Queue::fake();
+
+        // "0" is a real choice label ( e.g. number of guests ), not an empty one
+        $question = $this->insertOrderExtraQuestion
+        (
+            'Extra Guests',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['0', '1']
+        );
+
+        $zero_id = $question->getValueByName('0')->getId();
+        $one_id = $question->getValueByName('1')->getId();
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => sprintf('%s,%s', $zero_id, $one_id)]],
+            ]);
+
+        $question_column = 'extra_question:Extra Guests';
+        $this->assertEquals('0|1', $values[$question_column]);
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,{$values[$question_column]}
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $answer = $new_attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer);
+
+        $expected_value_ids = [$zero_id, $one_id];
+        sort($expected_value_ids);
+        $this->assertEquals(implode(',', $expected_value_ids), $answer->getValue());
+    }
+
     public function testImportTicketDataAcceptsNonAsciiBadgeFeatureColumn()
     {
         Queue::fake();

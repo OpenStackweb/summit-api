@@ -163,8 +163,9 @@ final class SummitAttendeeTicketCSVSerializer extends SilverStripeSerializer
 
         $labels = [];
         foreach (explode(ExtraQuestionType::QuestionChoicesCharSeparator, $value) as $value_id) {
-            $label = $question->getNiceValue(trim($value_id));
-            if (empty($label)) continue;
+            $label = strval($question->getNiceValue(trim($value_id)));
+            // not empty(): a choice labelled "0" is a legitimate value
+            if ($label === '') continue;
             $labels[] = $label;
         }
         return implode(ISummitOrderService::ExtraQuestionValueSeparator, $labels);

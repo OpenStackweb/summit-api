@@ -1820,17 +1820,6 @@ final class SummitOrderService
     private $refund_request_repository;
 
     /**
-     * Per-summit lookup index for resolveExtraQuestionColumns, built once per import job
-     * instead of two DB round-trips ( by-name + by-label ) per extra_question column per row
-     * ( order_extra_questions is EXTRA_LAZY, so matching() is a real query, not an in-memory
-     * filter ). Keyed by summit id; each entry maps a comparison key ( name / raw label /
-     * export-sanitized label ) to a question, so a hand-edited CSV using the raw label still
-     * resolves alongside a re-imported export using the sanitized one.
-     * @var array
-     */
-    private $order_extra_questions_index_cache = [];
-
-    /**
      * @param ISummitTicketTypeRepository $ticket_type_repository
      * @param IMemberRepository $member_repository
      * @param ISummitRegistrationPromoCodeRepository $promo_code_repository
@@ -4574,12 +4563,6 @@ final class SummitOrderService
                 throw new EntityNotFoundException(sprintf("summit %s does not exists.", $summit_id));
         });
 
-        // force a fresh extra-questions index for this job — this service is a singleton
-        // (ModelServicesProvider::class registers ISummitOrderService as such), so a warm queue
-        // worker could otherwise resolve extra_question columns against a stale in-memory index
-        // left over from a previous import job on the same summit
-        $this->getOrderExtraQuestionsIndex($summit, true);
-
         $reader = CSVReader::buildFrom($csv_data);
 
         $ticket_data_present = $reader->hasColumn("id") || $reader->hasColumn("number");
@@ -5010,26 +4993,22 @@ final class SummitOrderService
      * SummitAttendeeTicketCSVSerializer applies when building export headers, so a re-imported
      * export round-trips even when the stored label contains HTML/entities, e.g. Eventbrite-
      * seeded questions via SummitOrderExtraQuestionTypeService::seedSummitOrderExtraQuestionTypesFromEventBrite ).
-     * One pass over the ( EXTRA_LAZY ) collection instead of two DB round-trips per column per row.
+     * One pass over the ( EXTRA_LAZY ) collection per row instead of two DB round-trips per
+     * column per row.
      *
-     * Cached per summit for the lifetime of this service instance — but `$refresh` MUST be forced
-     * ( see processTicketData() ) at the start of every import job: `ISummitOrderService` is bound
-     * as an application singleton, so on a warm queue worker this instance survives across many
-     * job executions. Without a forced rebuild, a question added/edited between two import jobs
-     * for the same summit would silently resolve against a stale in-memory index.
+     * Built per row from the row's own freshly loaded summit and never kept on the service:
+     * `ISummitOrderService` is an application singleton ( a warm queue worker would resolve a
+     * later job against stale questions ), and a failed row clears the entity manager, which
+     * would detach any question entity carried over to the next row ( see processTicketData() ).
      * @param Summit $summit
-     * @param bool $refresh force a fresh rebuild even if a cached index exists for this summit
-     * @return array{by_key: array<string, SummitOrderExtraQuestionType[]>}
+     * @return array<string, SummitOrderExtraQuestionType[]> comparison key => [question id => question]
      */
-    private function getOrderExtraQuestionsIndex(Summit $summit, bool $refresh = false): array
+    private function buildOrderExtraQuestionsIndex(Summit $summit): array
     {
-        $summit_id = $summit->getId();
-        if (!$refresh && isset($this->order_extra_questions_index_cache[$summit_id]))
-            return $this->order_extra_questions_index_cache[$summit_id];
-
         $by_key = [];
         $add = function (?string $key, SummitOrderExtraQuestionType $question) use (&$by_key) {
-            if (empty($key)) return;
+            // not empty(): a question named or labelled "0" is a legitimate key
+            if (is_null($key) || $key === '') return;
             $by_key[$key][$question->getId()] = $question;
         };
 
@@ -5041,7 +5020,7 @@ final class SummitOrderService
             $add(trim(html_entity_decode(strip_tags($label))), $question);
         }
 
-        return $this->order_extra_questions_index_cache[$summit_id] = ['by_key' => $by_key];
+        return $by_key;
     }
 
     /**
@@ -5055,6 +5034,7 @@ final class SummitOrderService
     private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row): array
     {
         $new_answers = [];
+        $questions_index = $this->buildOrderExtraQuestionsIndex($summit);
 
         foreach ($row as $col => $value) {
 
@@ -5079,13 +5059,13 @@ final class SummitOrderService
             // match by name, by raw label, and by the export-sanitized label ( the ticket csv
             // export emits html_entity_decode(strip_tags($label)) as the column name, so a
             // re-imported export must resolve against that sanitized form, not just the raw
-            // stored label — see getOrderExtraQuestionsIndex() ); each candidate is vetted for
+            // stored label — see buildOrderExtraQuestionsIndex() ); each candidate is vetted for
             // usage / attendee eligibility before deciding ambiguity, so a question that could
             // never take this answer ( order scoped or not allowed for the attendee ) can not
             // shadow a legitimate match; only when two eligible questions remain — one
             // question's name is another question's label — is the column truly ambiguous and
             // skipped, rather than silently filing the answer under the wrong question
-            $candidates = $this->getOrderExtraQuestionsIndex($summit)['by_key'][$question_name] ?? [];
+            $candidates = $questions_index[$question_name] ?? [];
 
             if (count($candidates) === 0) {
                 Log::warning

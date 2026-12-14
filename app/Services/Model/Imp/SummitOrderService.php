@@ -4875,7 +4875,8 @@ final class SummitOrderService
                                     $clearedFeatures = true;
                                 }
 
-                                $mustAdd = intval($row[$feature_column]) === 1;
+                                // row keys hold the reader's ascii-transliterated header, not the raw feature name
+                                $mustAdd = intval($row[CSVReader::normalizeColumnName($feature_column)] ?? 0) === 1;
                                 if (!$mustAdd) {
                                     Log::debug(sprintf("SummitOrderService::processTicketData badge type feature %s not set for ticket %s", $feature_name, $ticket->getId()));
                                     continue;
@@ -5009,7 +5010,9 @@ final class SummitOrderService
         $add = function (?string $key, SummitOrderExtraQuestionType $question) use (&$by_key) {
             // not empty(): a question named or labelled "0" is a legitimate key
             if (is_null($key) || $key === '') return;
-            $by_key[$key][$question->getId()] = $question;
+            // CSVReader transliterates header names to ascii ( "Café" -> "Cafe" ), so the
+            // column a question is looked up by is always in that form
+            $by_key[CSVReader::normalizeColumnName($key)][$question->getId()] = $question;
         };
 
         foreach ($summit->getOrderExtraQuestions() as $question) {

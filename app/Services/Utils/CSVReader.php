@@ -60,9 +60,7 @@ final class CSVReader implements Iterator {
                     foreach ($row as $idx => $val) {
                         // remove BOM
                         $val = str_replace("\xEF\xBB\xBF", '', $val);
-                        // check the encoding of the header values
-                        if (mb_detect_encoding($val) == 'UTF-8')
-                            $val = iconv('utf-8', 'ascii//TRANSLIT', $val);
+                        $val = self::normalizeColumnName($val);
                         Log::debug(sprintf("CSVReader::buildFrom adding %s to header", $val));
                         $header[] = $val;
                     }
@@ -88,9 +86,21 @@ final class CSVReader implements Iterator {
      * @return bool
      */
     public function hasColumn(string $colName):bool {
-        if(mb_detect_encoding($colName) == 'UTF-8')
-            $colName = iconv('utf-8', 'ascii//TRANSLIT', $colName);
-        return in_array(trim($colName), $this->header);
+        return in_array(trim(self::normalizeColumnName($colName)), $this->header);
+    }
+
+    /**
+     * Header names are transliterated to ASCII when the file is read ( "Café" becomes "Cafe" ),
+     * so row keys are the normalized form. Callers that build a column name from data ( a badge
+     * feature name, a question label ) must normalize it the same way before using it as a row
+     * key or comparing it with one.
+     * @param string $colName
+     * @return string
+     */
+    public static function normalizeColumnName(string $colName):string {
+        if (mb_detect_encoding($colName) != 'UTF-8') return $colName;
+        $ascii = iconv('utf-8', 'ascii//TRANSLIT', $colName);
+        return $ascii === false ? $colName : $ascii;
     }
 
     /**

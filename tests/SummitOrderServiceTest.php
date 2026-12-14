@@ -1619,6 +1619,36 @@ CSV;
         $this->assertEquals(implode(',', $expected_value_ids), $answer->getValue());
     }
 
+    public function testImportTicketDataAcceptsNonAsciiBadgeFeatureColumn()
+    {
+        Queue::fake();
+
+        // CSVReader transliterates header names to ascii, so the row key for this column is
+        // "badge_feature:Cafe Access", not the feature's real name
+        $feature = new SummitBadgeFeatureType();
+        $feature->setName('Café Access');
+        self::$summit->addFeatureType($feature);
+
+        $ticket = $this->getUnassignedTicket();
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        // the header exactly as the ticket csv export emits it
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:Café Access
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $badge_feature) {
+            $feature_names[] = $badge_feature->getName();
+        }
+        $this->assertEquals(['Café Access'], $feature_names);
+    }
+
     public function testImportTicketDataCreatesBadgeWhenTicketHasNone()
     {
         Queue::fake();

@@ -5293,7 +5293,9 @@ final class SummitOrderService
     /**
      * Resolves a list-question csv cell ( value name / label / raw value id per token, "|" separated
      * for multi value ) to the stored form: sorted value ids joined by the question-choices separator.
-     * Returns null when no token resolves or when multiple values hit a single-value question.
+     * Returns null, so the whole cell is skipped, when a token does not resolve to exactly one choice
+     * ( saving the other tokens would silently drop that choice from a stored answer ), when no token
+     * is given, or when multiple values hit a single-value question.
      * @param SummitOrderExtraQuestionType $question
      * @param string $value
      * @return string|null
@@ -5314,14 +5316,14 @@ final class SummitOrderService
                 (
                     sprintf
                     (
-                        "SummitOrderService::resolveListQuestionValue value %s is the name of choice %s and the label of choice %s on question %s, skipping it",
+                        "SummitOrderService::resolveListQuestionValue value %s is the name of choice %s and the label of choice %s on question %s, skipping the cell",
                         $v,
                         $by_name->getId(),
                         $by_label->getId(),
                         $question->getName()
                     )
                 );
-                continue;
+                return null;
             }
             $question_value = $by_name ?? $by_label;
             if (is_null($question_value) && ctype_digit($v))
@@ -5331,12 +5333,12 @@ final class SummitOrderService
                 (
                     sprintf
                     (
-                        "SummitOrderService::resolveListQuestionValue value %s does not exist on question %s, skipping it",
+                        "SummitOrderService::resolveListQuestionValue value %s does not exist on question %s, skipping the cell",
                         $v,
                         $question->getName()
                     )
                 );
-                continue;
+                return null;
             }
             $value_ids[] = $question_value->getId();
         }

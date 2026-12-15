@@ -2051,6 +2051,74 @@ CSV;
         $this->assertNull($new_attendee->getExtraQuestionAnswerByQuestion($question));
     }
 
+    public function testImportTicketDataEditedListCellWithUnresolvableTokenLeavesAnswerUnchanged()
+    {
+        Queue::fake();
+
+        self::$summit->setAllowUpdateAttendeeExtraQuestions(true);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $diet = $this->insertOrderExtraQuestion
+        (
+            'Diet',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Vegan', 'Nuts, Gluten free', 'Kosher']
+        );
+        // "b" is choice A's label and choice B's name
+        $extras = $this->insertOrderExtraQuestion('Extras', ExtraQuestionTypeConstants::CheckBoxListQuestionType);
+        foreach ([['a', 'b'], ['b', 'Bee'], ['c', 'Sea']] as [$name, $label]) {
+            $choice = new ExtraQuestionTypeValue();
+            $choice->setValue($name);
+            $choice->setLabel($label);
+            $extras->addValue($choice);
+        }
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $diet_ids = [$diet->getValueByName('Vegan')->getId(), $diet->getValueByName('Nuts, Gluten free')->getId()];
+        sort($diet_ids);
+        $diet_value = implode(',', $diet_ids);
+        $extras_ids = [$extras->getValueByName('b')->getId(), $extras->getValueByName('c')->getId()];
+        sort($extras_ids);
+        $extras_value = implode(',', $extras_ids);
+
+        $attendee = $this->getDefaultAttendee();
+        Cache::forget(sprintf("SummitAttendee.canChangeAnswerValue.%s", $attendee->getId()));
+        $this->insertExtraQuestionAnswer($attendee, $diet, $diet_value);
+        $this->insertExtraQuestionAnswer($attendee, $extras, $extras_value);
+
+        $ticket = $attendee->getTickets()->first();
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$diet, $extras],
+                'answers_by_owner' => [$attendee->getId() => [
+                    $diet->getId() => $diet_value,
+                    $extras->getId() => $extras_value,
+                ]],
+            ]);
+        $row = array_filter
+        (
+            $values,
+            fn($column) => in_array($column, ['number', 'attendee_email']) || str_starts_with($column, 'extra_question:'),
+            ARRAY_FILTER_USE_KEY
+        );
+        // the admin adds a choice to each exported cell; one token of each cell can not be told
+        // apart: "Nuts- Gluten free" is the export's rewrite of a label, "b" is ambiguous
+        $row['extra_question:Diet'] .= '|Kosher';
+        $row['extra_question:Extras'] = 'Sea|b';
+        $csv_content = CSVExporter::getInstance()->export([$row]);
+        $this->assertStringContainsString('Vegan|Nuts- Gluten free|Kosher', $csv_content);
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        // saving the tokens that did resolve would silently drop a stored choice
+        $this->assertEquals($diet_value, $attendee->getExtraQuestionAnswerByQuestion($diet)->getValue());
+        $this->assertEquals($extras_value, $attendee->getExtraQuestionAnswerByQuestion($extras)->getValue());
+    }
+
     public function testImportTicketDataCreatesBadgeWhenTicketHasNone()
     {
         Queue::fake();

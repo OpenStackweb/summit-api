@@ -11,6 +11,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
+use App\Http\Utils\CSVExporter;
 use App\Models\Foundation\ExtraQuestions\ExtraQuestionType;
 use App\Services\Model\ISummitOrderService;
 use models\summit\SummitAttendeeTicket;
@@ -146,6 +147,21 @@ final class SummitAttendeeTicketCSVSerializer extends SilverStripeSerializer
         $values['attendee_tags'] = implode("|", $attendee_tags);
 
         return $values;
+    }
+
+    /**
+     * The cell the ticket csv export writes for a stored answer, after CSVExporter::cleanData()
+     * has rewritten it ( "," becomes "-", line breaks a literal \n ). The ticket data import uses
+     * it to recognize an answer that comes back unmodified from an export.
+     * @param SummitOrderExtraQuestionType $question
+     * @param string $value stored answer value
+     * @return string
+     */
+    public static function exportedAnswerCell(SummitOrderExtraQuestionType $question, string $value): string
+    {
+        $cell = self::formatAnswerValue($question, $value);
+        CSVExporter::getInstance()->cleanData($cell);
+        return $cell;
     }
 
     /**

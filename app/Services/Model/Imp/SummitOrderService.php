@@ -42,6 +42,7 @@ use App\Services\FileSystem\IFileUploadStrategy;
 use App\Services\Model\dto\ExternalUserDTO;
 use App\Services\Model\Strategies\TicketFinder\ITicketFinderStrategyFactory;
 use App\Services\Utils\CSVReader;
+use App\ModelSerializers\Summit\Registration\SummitAttendeeTicketCSVSerializer;
 use App\Services\Utils\ILockManagerService;
 use Exception;
 use Illuminate\Http\UploadedFile;
@@ -5198,13 +5199,33 @@ final class SummitOrderService
 
             $question = reset($eligible);
 
+            $former_answer = $attendee->getExtraQuestionAnswerByQuestion($question);
+            $former_value = is_null($former_answer) ? '' : $former_answer->getValue();
+
+            // the export rewrites answers on the way out ( CSVExporter::cleanData() turns "," into "-"
+            // and line breaks into a literal \n ), so a cell that reads back as exactly what the export
+            // wrote for the stored answer is that answer unchanged: re-importing an unmodified export
+            // must not overwrite it with the rewritten text ( nor drop a choice whose label has a comma )
+            if ($former_value !== '') {
+                $exported = str_getcsv(SummitAttendeeTicketCSVSerializer::exportedAnswerCell($question, $former_value))[0] ?? '';
+                if ($value === trim(strval($exported))) {
+                    Log::debug
+                    (
+                        sprintf
+                        (
+                            "SummitOrderService::resolveExtraQuestionColumns question %s holds the exported form of the stored answer for attendee %s, leaving it unchanged",
+                            $question_name,
+                            $attendee->getEmail()
+                        )
+                    );
+                    continue;
+                }
+            }
+
             if ($question->allowsValues()) {
                 $value = $this->resolveListQuestionValue($question, $value);
                 if (is_null($value)) continue;
             }
-
-            $former_answer = $attendee->getExtraQuestionAnswerByQuestion($question);
-            $former_value = is_null($former_answer) ? '' : $former_answer->getValue();
 
             // list answers compare as sets: the same selection in a different order is not a change
             if ($question->allowsValues() && !empty($former_value)) {

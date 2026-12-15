@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use App\Http\Utils\CSVExporter;
 use App\Jobs\Emails\Registration\Reminders\SummitOrderReminderEmail;
 use App\Jobs\Emails\Registration\Reminders\SummitTicketReminderEmail;
 use App\Jobs\Emails\RevocationTicketEmail;
@@ -1815,6 +1816,64 @@ CSV;
             $feature_names[] = $feature->getName();
         }
         $this->assertEquals(['东'], $feature_names);
+    }
+
+    public function testImportTicketDataReimportedExportDoesNotRewriteAnswers()
+    {
+        Queue::fake();
+
+        // with answer updates allowed, nothing but this guard keeps the rewritten cells from
+        // replacing the stored answers
+        self::$summit->setAllowUpdateAttendeeExtraQuestions(true);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $company = $this->insertOrderExtraQuestion('Company Name');
+        $notes = $this->insertOrderExtraQuestion('Notes');
+        $diet = $this->insertOrderExtraQuestion
+        (
+            'Diet',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Vegan', 'Nuts, Gluten free']
+        );
+        $diet_value_ids = [$diet->getValueByName('Vegan')->getId(), $diet->getValueByName('Nuts, Gluten free')->getId()];
+        sort($diet_value_ids);
+        $diet_value = implode(',', $diet_value_ids);
+
+        $attendee = $this->getDefaultAttendee();
+        Cache::forget(sprintf("SummitAttendee.canChangeAnswerValue.%s", $attendee->getId()));
+        $this->insertExtraQuestionAnswer($attendee, $company, 'Acme, Inc.');
+        $this->insertExtraQuestionAnswer($attendee, $notes, "line1\nline2");
+        $this->insertExtraQuestionAnswer($attendee, $diet, $diet_value);
+
+        $ticket = $attendee->getTickets()->first();
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$company, $notes, $diet],
+                'answers_by_owner' => [$attendee->getId() => [
+                    $company->getId() => 'Acme, Inc.',
+                    $notes->getId() => "line1\nline2",
+                    $diet->getId() => $diet_value,
+                ]],
+            ]);
+
+        // the columns the import reads, written by the real exporter and re-imported unmodified
+        $row = array_filter
+        (
+            $values,
+            fn($column) => in_array($column, ['number', 'attendee_email']) || str_starts_with($column, 'extra_question:'),
+            ARRAY_FILTER_USE_KEY
+        );
+        $csv_content = CSVExporter::getInstance()->export([$row]);
+        $this->assertStringContainsString('Acme- Inc.', $csv_content);
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $this->assertEquals('Acme, Inc.', $attendee->getExtraQuestionAnswerByQuestion($company)->getValue());
+        $this->assertEquals("line1\nline2", $attendee->getExtraQuestionAnswerByQuestion($notes)->getValue());
+        $this->assertEquals($diet_value, $attendee->getExtraQuestionAnswerByQuestion($diet)->getValue());
     }
 
     public function testImportTicketDataSkipsExtraQuestionColumnSharedByAnotherColumn()

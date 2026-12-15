@@ -278,4 +278,74 @@ final class OAuth2SummitMediaUploadTypeApiControllerTest
         $response = json_decode($content, true);
         $this->assertResponseStatus(201);
     }
+
+    public function testAddGetWithoutDescription(){
+
+        $types = self::$media_file_type_repository->findAll();
+
+        $headers = [
+            "HTTP_Authorization" => " Bearer " . $this->access_token,
+            "CONTENT_TYPE"        => "application/json"
+        ];
+
+        // description is optional
+        $payload = [
+            'name' => str_random(16).'media_upload_type',
+            'type_id' => $types[0]->getId(),
+            'max_size' => 2048,
+            'is_mandatory' => false,
+            'is_editable' => true,
+            'private_storage_type' => \App\Models\Utils\IStorageTypesConstants::DropBox,
+            'public_storage_type' => \App\Models\Utils\IStorageTypesConstants::Swift,
+        ];
+
+        $response = $this->action(
+            "POST",
+            "OAuth2SummitMediaUploadTypeApiController@add",
+            ['id' => self::$summit->getId()],
+            [],
+            [],
+            [],
+            $headers,
+            json_encode($payload)
+        );
+
+        $this->assertResponseStatus(201);
+        $media_upload_type = json_decode($response->getContent(), true);
+        $this->assertArrayHasKey('description', $media_upload_type);
+        $this->assertNull($media_upload_type['description']);
+
+        $response = $this->action(
+            "GET",
+            "OAuth2SummitMediaUploadTypeApiController@getAllBySummit",
+            [
+                'id' => self::$summit->getId(),
+                'filter' => 'name==' . $payload['name'],
+            ],
+            [],
+            [],
+            [],
+            $headers
+        );
+
+        $this->assertResponseStatus(200);
+        $page = json_decode($response->getContent(), true);
+        $this->assertContains($media_upload_type['id'], array_column($page['data'], 'id'));
+
+        $response = $this->action(
+            "GET",
+            "OAuth2SummitMediaUploadTypeApiController@get",
+            [
+                'id' => self::$summit->getId(),
+                'media_upload_type_id' => $media_upload_type['id'],
+            ],
+            [],
+            [],
+            [],
+            $headers
+        );
+
+        $this->assertResponseStatus(200);
+        $this->assertNull(json_decode($response->getContent(), true)['description']);
+    }
 }

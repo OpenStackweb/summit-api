@@ -111,9 +111,9 @@ final class AttendeeServiceTest extends TestCase
     /**
      * member2 is already linked to another attendee in this summit and its account email has an
      * internationalized domain. IMemberRepository::getByEmail punycode-encodes its argument and
-     * resolves member2; ISummitAttendeeRepository::getBySummitAndEmail does not, so the email
-     * check finds nothing. The getBySummitAndMember guard is then the only check before the
-     * unique (MemberID, SummitID) index.
+     * resolves member2, so the getBySummitAndMember guard rejects the request before the
+     * (MemberID, SummitID) unique index is reached. The email lookup would catch it as well, which
+     * is why the tests below assert on the message: only the guard talks about the member id.
      *
      * @return string the unicode (non punycode) email of member2
      */
@@ -150,6 +150,7 @@ final class AttendeeServiceTest extends TestCase
         ];
 
         $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('member id');
         $service->updateAttendee(self::$summit, $attendee->getId(), $payload);
     }
 
@@ -164,7 +165,55 @@ final class AttendeeServiceTest extends TestCase
         ];
 
         $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('member id');
         $service->addAttendee(self::$summit, $payload);
+    }
+
+    /**
+     * @return string the unicode (non punycode) email of an attendee that has no member account
+     */
+    private function addAttendeeWithIdnEmailAndNoMember(): string
+    {
+        $idn_email = 'no-member-' . uniqid() . '@bücher.example';
+
+        $attendee = new SummitAttendee();
+        $attendee->setEmail($idn_email);
+        $attendee->setFirstName('Idn');
+        $attendee->setSurname('NoMember');
+
+        self::$summit->addAttendee($attendee);
+        self::$em->persist($attendee);
+        self::$em->flush();
+
+        return $idn_email;
+    }
+
+    public function testAddAttendeeWithIdnEmailOfExistingAttendeeThrowsAlreadyExist()
+    {
+        $idn_email = $this->addAttendeeWithIdnEmailAndNoMember();
+        $service = App::make(IAttendeeService::class);
+
+        // both the unicode and the punycode form of the address resolve to the stored attendee
+        foreach ([$idn_email, str_replace('bücher.example', 'xn--bcher-kva.example', $idn_email)] as $email) {
+            try {
+                $service->addAttendee(self::$summit, ['email' => $email]);
+                $this->fail(sprintf('addAttendee accepted the already registered email %s', $email));
+            } catch (ValidationException $ex) {
+                $this->assertStringContainsString('Attendee already exist', $ex->getMessage());
+            }
+        }
+    }
+
+    public function testUpdateAttendeeWithIdnEmailOfAnotherAttendeeThrowsAlreadyExist()
+    {
+        $idn_email = $this->addAttendeeWithIdnEmailAndNoMember();
+        $service = App::make(IAttendeeService::class);
+        $attendee = self::$summit->getAttendeeByMember(self::$defaultMember);
+        $this->assertNotNull($attendee);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Attendee already exist');
+        $service->updateAttendee(self::$summit, $attendee->getId(), ['email' => $idn_email]);
     }
 
     public function testSendAllAttendeeTickets() {

@@ -28,6 +28,7 @@ use utils\DoctrineFilterMapping;
 use utils\DoctrineSwitchFilterMapping;
 use utils\Filter;
 use utils\Order;
+use utils\PunnyCodeHelper;
 use utils\PagingInfo;
 use utils\PagingResponse;
 
@@ -95,13 +96,17 @@ final class DoctrineSummitOrderRepository
      */
     public function getAllByOwnerEmail(string $email)
     {
+        // owner_email is stored punycode-encoded, normalize the argument the same way the setter does
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return [];
+
         $query = $this->getEntityManager()
             ->createQueryBuilder()
             ->select("e")
             ->from($this->getBaseEntity(), "e")
             ->where("e.owner_email = :owner_email");
 
-        $query->setParameter("owner_email", trim($email));
+        $query->setParameter("owner_email", $email);
         return $query->getQuery()
             ->setLockMode(\Doctrine\DBAL\LockMode::PESSIMISTIC_WRITE)
             ->setHint(\Doctrine\ORM\Query::HINT_REFRESH, true)
@@ -114,6 +119,8 @@ final class DoctrineSummitOrderRepository
      */
     public function getAllByOwnerEmailAndOwnerNotSet(string $email)
     {
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return [];
 
         $query = $this->getEntityManager()
             ->createQueryBuilder()
@@ -122,7 +129,7 @@ final class DoctrineSummitOrderRepository
             ->where("e.owner_email = :owner_email")
             ->andWhere("e.owner is null");
 
-        $query->setParameter("owner_email", trim($email));
+        $query->setParameter("owner_email", $email);
         return $query->getQuery()->getResult();
     }
 

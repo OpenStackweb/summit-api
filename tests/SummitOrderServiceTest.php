@@ -1697,6 +1697,51 @@ CSV;
         $this->assertEquals(['Café Access'], $feature_names);
     }
 
+    public function testTicketCSVExportLabelWithNbspEntitiesRoundTripsThroughImport()
+    {
+        Queue::fake();
+
+        // "&nbsp;" decodes to U+00A0 in the export header; trim() keeps it, but the csv reader's
+        // transliteration turns it into a plain space
+        $question = $this->insertOrderExtraQuestion
+        (
+            'DIET_NBSP',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            '&nbsp;Diet&nbsp;'
+        );
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => 'Vegan']],
+            ]);
+
+        $question_column = "extra_question:\u{00A0}Diet\u{00A0}";
+        $this->assertArrayHasKey($question_column, $values);
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,Vegan
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $answer = $new_attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer, 'expected the CSV export/import round trip to preserve the answer');
+        $this->assertEquals('Vegan', $answer->getValue());
+    }
+
     public function testImportTicketDataCreatesBadgeWhenTicketHasNone()
     {
         Queue::fake();

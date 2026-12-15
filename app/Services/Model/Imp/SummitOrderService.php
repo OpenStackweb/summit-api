@@ -5008,19 +5008,22 @@ final class SummitOrderService
     {
         $by_key = [];
         $add = function (?string $key, SummitOrderExtraQuestionType $question) use (&$by_key) {
+            if (is_null($key)) return;
+            // CSVReader transliterates header names to ascii ( "Café" -> "Cafe", U+00A0 -> " " ),
+            // so the column a question is looked up by is always in that form, and the lookup trims
+            // it: trim after normalizing, a decoded &nbsp; only becomes trimmable then
+            $key = trim(CSVReader::normalizeColumnName($key));
             // not empty(): a question named or labelled "0" is a legitimate key
-            if (is_null($key) || $key === '') return;
-            // CSVReader transliterates header names to ascii ( "Café" -> "Cafe" ), so the
-            // column a question is looked up by is always in that form
-            $by_key[CSVReader::normalizeColumnName($key)][$question->getId()] = $question;
+            if ($key === '') return;
+            $by_key[$key][$question->getId()] = $question;
         };
 
         foreach ($summit->getOrderExtraQuestions() as $question) {
             if (!$question instanceof SummitOrderExtraQuestionType) continue;
-            $add(trim($question->getName()), $question);
+            $add($question->getName(), $question);
             $label = $question->getLabel();
-            $add(trim($label), $question);
-            $add(trim(html_entity_decode(strip_tags($label))), $question);
+            $add($label, $question);
+            $add(html_entity_decode(strip_tags($label)), $question);
         }
 
         return $by_key;

@@ -4856,17 +4856,25 @@ final class SummitOrderService
                                 $badge->setType($badge_type);
 
                             $clearedFeatures = false;
+                            $feature_columns = $this->resolveBadgeFeatureColumns($summit, $reader);
+                            // a feature whose column can not be told apart keeps its current state, even
+                            // when the other features are cleared and re-set below
+                            $features_before = $badge->getFeatures()->toArray();
+                            $kept_features = [];
                             // check if we are setting any badge feature
                             Log::debug("SummitOrderService::processTicketData processing badge type features");
                             foreach ($summit->getBadgeFeaturesTypes() as $featuresType) {
                                 $feature_name = $featuresType->getName();
                                 Log::debug(sprintf("SummitOrderService::processTicketData processing badge type feature %s for ticket %s", $feature_name, $ticket->getId()));
-                                // canonical namespaced column; bare feature name accepted for legacy csvs
-                                $feature_column = sprintf('%s%s', self::BadgeFeatureColumnPrefix, $feature_name);
-                                if (!$reader->hasColumn($feature_column))
-                                    $feature_column = $feature_name;
-                                if (!$reader->hasColumn($feature_column)) {
+                                if (!array_key_exists($featuresType->getId(), $feature_columns)) {
                                     Log::debug(sprintf("SummitOrderService::processTicketData badge type feature %s does not exists as column", $feature_name));
+                                    continue;
+                                }
+                                $feature_column = $feature_columns[$featuresType->getId()];
+                                if (is_null($feature_column)) {
+                                    Log::warning(sprintf("SummitOrderService::processTicketData column of badge feature %s can not be told apart from another column, leaving the feature unchanged for ticket %s", $feature_name, $ticket->getId()));
+                                    if (in_array($featuresType, $features_before, true))
+                                        $kept_features[] = $featuresType;
                                     continue;
                                 }
 
@@ -4890,13 +4898,15 @@ final class SummitOrderService
                                 Log::debug(sprintf("SummitOrderService::processTicketData badge type feature %s set for ticket %s", $feature_name, $ticket->getId()));
                                 $badge->addFeature($feature);
                             }
+                            foreach ($kept_features as $kept_feature)
+                                $badge->addFeature($kept_feature);
                         }
                     }
 
                     // extra questions ( extra_question:{question name} columns )
                     $answers_owner = !is_null($attendee) ? $attendee : ($ticket->hasOwner() ? $ticket->getOwner() : null);
                     if (!is_null($answers_owner))
-                        $this->upsertAttendeeExtraQuestionAnswers($summit, $answers_owner, $row);
+                        $this->upsertAttendeeExtraQuestionAnswers($summit, $answers_owner, $row, $reader);
                 });
             } catch (Exception $ex) {
                 Log::warning($ex);
@@ -4923,8 +4933,9 @@ final class SummitOrderService
      * @param Summit $summit
      * @param SummitAttendee $attendee
      * @param array $row
+     * @param CSVReader $reader
      */
-    private function upsertAttendeeExtraQuestionAnswers(Summit $summit, SummitAttendee $attendee, array $row): void
+    private function upsertAttendeeExtraQuestionAnswers(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader): void
     {
         $has_extra_question_columns = false;
         foreach ($row as $col => $value) {
@@ -4942,7 +4953,7 @@ final class SummitOrderService
         $this->attendee_repository->add($attendee, true);
         $attendee->evictAllowedBadgeFeaturesCache();
 
-        $new_answers = $this->resolveExtraQuestionColumns($summit, $attendee, $row);
+        $new_answers = $this->resolveExtraQuestionColumns($summit, $attendee, $row, $reader);
 
         if (count($new_answers) === 0) return;
 
@@ -4985,6 +4996,45 @@ final class SummitOrderService
                 )
             );
         }
+    }
+
+    /**
+     * Resolves the csv column each badge feature of the summit is read from: its canonical
+     * "badge_feature:<name>" column, or the bare "<name>" column of legacy csvs. Columns are
+     * compared in CSVReader's normalized form, where distinct names can collide ( "东" and "西"
+     * both become "?" ). A feature whose column can not be attributed to it alone maps to null;
+     * a feature with no column of its own is left out. A canonical column is reserved for its
+     * feature: a bare legacy name equal to another feature's canonical column is not read.
+     * @param Summit $summit
+     * @param CSVReader $reader
+     * @return array<int, string|null> feature id => column, or null when ambiguous
+     */
+    private function resolveBadgeFeatureColumns(Summit $summit, CSVReader $reader): array
+    {
+        $key = fn(string $column): string => trim(CSVReader::normalizeColumnName($column));
+
+        $canonical_owners = [];
+        $bare_owners = [];
+        foreach ($summit->getBadgeFeaturesTypes() as $feature) {
+            $canonical_owners[$key(self::BadgeFeatureColumnPrefix . $feature->getName())][] = $feature->getId();
+            $bare_owners[$key($feature->getName())][] = $feature->getId();
+        }
+
+        $columns = [];
+        foreach ($summit->getBadgeFeaturesTypes() as $feature) {
+            $canonical = sprintf('%s%s', self::BadgeFeatureColumnPrefix, $feature->getName());
+            if ($reader->hasColumn($canonical)) {
+                $columns[$feature->getId()] = count($canonical_owners[$key($canonical)]) === 1 && !$reader->isAmbiguousColumn($canonical)
+                    ? $canonical : null;
+                continue;
+            }
+            $bare = $feature->getName();
+            if (!$reader->hasColumn($bare) || isset($canonical_owners[$key($bare)])) continue;
+            $columns[$feature->getId()] = count($bare_owners[$key($bare)]) === 1 && !$reader->isAmbiguousColumn($bare)
+                ? $bare : null;
+        }
+
+        return $columns;
     }
 
     /**
@@ -5035,9 +5085,10 @@ final class SummitOrderService
      * @param Summit $summit
      * @param SummitAttendee $attendee
      * @param array $row
+     * @param CSVReader $reader
      * @return array
      */
-    private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row): array
+    private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader): array
     {
         $new_answers = [];
         $questions_index = $this->buildOrderExtraQuestionsIndex($summit);
@@ -5047,6 +5098,18 @@ final class SummitOrderService
             if (!str_starts_with(strval($col), self::ExtraQuestionColumnPrefix)) continue;
 
             $question_name = trim(substr($col, strlen(self::ExtraQuestionColumnPrefix)));
+
+            if ($reader->isAmbiguousColumn(strval($col))) {
+                Log::warning
+                (
+                    sprintf
+                    (
+                        "SummitOrderService::resolveExtraQuestionColumns more than one csv column is named %s, its value can not be attributed, skipping it",
+                        $col
+                    )
+                );
+                continue;
+            }
             $value = trim(strval($value));
 
             if ($value === '') {

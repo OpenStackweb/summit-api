@@ -1742,6 +1742,151 @@ CSV;
         $this->assertEquals('Vegan', $answer->getValue());
     }
 
+    public function testImportTicketDataLeavesBadgeFeaturesWithCollidingColumnsUnchanged()
+    {
+        Queue::fake();
+
+        // "东" and "西" both transliterate to "?", so their columns both arrive as
+        // "badge_feature:?" and the reader keeps only the last cell: neither can be read
+        $feature1 = new SummitBadgeFeatureType();
+        $feature1->setName('FEATURE 1');
+        self::$summit->addFeatureType($feature1);
+
+        $east = new SummitBadgeFeatureType();
+        $east->setName('东');
+        self::$summit->addFeatureType($east);
+
+        $west = new SummitBadgeFeatureType();
+        $west->setName('西');
+        self::$summit->addFeatureType($west);
+
+        $ticket = $this->getUnassignedTicket();
+        $ticket->getBadge()->addFeature($east);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        // the badge as the export writes it: east set, west not
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:FEATURE 1,badge_feature:东,badge_feature:西
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1,1,0
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        sort($feature_names);
+        $this->assertEquals(['FEATURE 1', '东'], $feature_names);
+    }
+
+    public function testImportTicketDataLeavesBadgeFeaturesSharingOneColumnUnchanged()
+    {
+        Queue::fake();
+
+        // a single "badge_feature:东" column normalizes to "badge_feature:?", which is also
+        // "西"'s canonical column: the file has no duplicate header, but the cell can not be
+        // attributed to either feature
+        $east = new SummitBadgeFeatureType();
+        $east->setName('东');
+        self::$summit->addFeatureType($east);
+
+        $west = new SummitBadgeFeatureType();
+        $west->setName('西');
+        self::$summit->addFeatureType($west);
+
+        $ticket = $this->getUnassignedTicket();
+        $ticket->getBadge()->addFeature($east);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:东
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        $this->assertEquals(['东'], $feature_names);
+    }
+
+    public function testImportTicketDataSkipsExtraQuestionColumnSharedByAnotherColumn()
+    {
+        Queue::fake();
+
+        // both labels transliterate to "??"; the order scoped question can not take an attendee
+        // answer, so the column resolves to the ticket question, but the row only holds the
+        // last cell, which belongs to the order scoped question
+        $question = $this->insertOrderExtraQuestion
+        (
+            '饮食',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage
+        );
+        $this->insertOrderExtraQuestion
+        (
+            '尺码',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::OrderQuestionUsage
+        );
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,extra_question:饮食,extra_question:尺码
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,Vegan,XL
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $this->assertNull($new_attendee->getExtraQuestionAnswerByQuestion($question));
+    }
+
+    public function testImportTicketDataLegacyBadgeFeatureColumnIsNotAnotherFeaturesColumn()
+    {
+        Queue::fake();
+
+        $vip = new SummitBadgeFeatureType();
+        $vip->setName('VIP');
+        self::$summit->addFeatureType($vip);
+
+        // a feature literally named like VIP's canonical column: its own canonical column is
+        // "badge_feature:badge_feature:VIP", and the legacy bare-name fallback must not read VIP's
+        $prefixed = new SummitBadgeFeatureType();
+        $prefixed->setName('badge_feature:VIP');
+        self::$summit->addFeatureType($prefixed);
+
+        $ticket = $this->getUnassignedTicket();
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:VIP
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        $this->assertEquals(['VIP'], $feature_names);
+    }
+
     public function testImportTicketDataCreatesBadgeWhenTicketHasNone()
     {
         Queue::fake();

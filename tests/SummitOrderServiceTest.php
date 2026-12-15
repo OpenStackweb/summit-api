@@ -1876,6 +1876,64 @@ CSV;
         $this->assertEquals($diet_value, $attendee->getExtraQuestionAnswerByQuestion($diet)->getValue());
     }
 
+    public function testImportTicketDataReassignedExportDoesNotCopyPreviousOwnersAnswers()
+    {
+        Queue::fake();
+
+        $company = $this->insertOrderExtraQuestion('Company Name');
+        $diet = $this->insertOrderExtraQuestion
+        (
+            'Diet',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Vegan', 'Nuts, Gluten free']
+        );
+        $diet_value_ids = [$diet->getValueByName('Vegan')->getId(), $diet->getValueByName('Nuts, Gluten free')->getId()];
+        sort($diet_value_ids);
+        $diet_value = implode(',', $diet_value_ids);
+
+        $previous_owner = $this->getDefaultAttendee();
+        $this->insertExtraQuestionAnswer($previous_owner, $company, 'Acme, Inc.');
+        $this->insertExtraQuestionAnswer($previous_owner, $diet, $diet_value);
+
+        $ticket = $previous_owner->getTickets()->first();
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$company, $diet],
+                'answers_by_owner' => [$previous_owner->getId() => [
+                    $company->getId() => 'Acme, Inc.',
+                    $diet->getId() => $diet_value,
+                ]],
+            ]);
+
+        // the export round-trip reassigns the ticket by editing the attendee columns; the answer
+        // cells still hold the previous owner's answers, except the one the admin rewrote
+        $row = array_filter
+        (
+            $values,
+            fn($column) => in_array($column, ['number', 'attendee_email', 'attendee_first_name', 'attendee_last_name'])
+                || str_starts_with($column, 'extra_question:'),
+            ARRAY_FILTER_USE_KEY
+        );
+        $new_owner_email = sprintf('new.owner+%s@nowhere.com', uniqid());
+        $row['attendee_email'] = $new_owner_email;
+        $row['attendee_first_name'] = 'New';
+        $row['attendee_last_name'] = 'Owner';
+        $row['extra_question:Company Name'] = 'Globex';
+
+        $service = $this->buildTicketDataImportService(CSVExporter::getInstance()->export([$row]));
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_owner = $ticket->getOwner();
+        $this->assertEquals($new_owner_email, $new_owner->getEmail());
+        // typed by the admin: applied
+        $this->assertEquals('Globex', $new_owner->getExtraQuestionAnswerByQuestion($company)->getValue());
+        // left as exported: the previous owner's answer, not the new owner's
+        $this->assertNull($new_owner->getExtraQuestionAnswerByQuestion($diet));
+        $this->assertEquals('Acme, Inc.', $previous_owner->getExtraQuestionAnswerByQuestion($company)->getValue());
+        $this->assertEquals($diet_value, $previous_owner->getExtraQuestionAnswerByQuestion($diet)->getValue());
+    }
+
     public function testImportTicketDataSkipsExtraQuestionColumnSharedByAnotherColumn()
     {
         Queue::fake();

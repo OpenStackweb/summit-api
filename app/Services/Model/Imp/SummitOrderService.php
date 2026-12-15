@@ -4589,6 +4589,8 @@ final class SummitOrderService
 
                     $ticket = null;
                     $attendee = null;
+                    // set when this row moves an existing ticket to another attendee
+                    $previous_owner = null;
                     // process ticket data (try to get an existent ticket)
                     if ($ticket_data_present) {
                         Log::debug("SummitOrderService::processTicketData - has ticket data present ... trying to get ticket");
@@ -4793,6 +4795,7 @@ final class SummitOrderService
 
                             if ($ticket->hasOwner() && $ticket->getOwnerEmail() != $attendee->getEmail()) {
                                 Log::debug(sprintf("SummitOrderService::processTicketData - reasigning ticket to attendee %s", $attendee->getEmail()));
+                                $previous_owner = $ticket->getOwner();
                                 $ticket->getOwner()->sendRevocationTicketEmail($ticket);
 
                                 $ticket->getOwner()->removeTicket($ticket);
@@ -4907,7 +4910,7 @@ final class SummitOrderService
                     // extra questions ( extra_question:{question name} columns )
                     $answers_owner = !is_null($attendee) ? $attendee : ($ticket->hasOwner() ? $ticket->getOwner() : null);
                     if (!is_null($answers_owner))
-                        $this->upsertAttendeeExtraQuestionAnswers($summit, $answers_owner, $row, $reader);
+                        $this->upsertAttendeeExtraQuestionAnswers($summit, $answers_owner, $row, $reader, $previous_owner);
                 });
             } catch (Exception $ex) {
                 Log::warning($ex);
@@ -4935,8 +4938,9 @@ final class SummitOrderService
      * @param SummitAttendee $attendee
      * @param array $row
      * @param CSVReader $reader
+     * @param SummitAttendee|null $previous_owner the ticket's owner before this row reassigned it
      */
-    private function upsertAttendeeExtraQuestionAnswers(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader): void
+    private function upsertAttendeeExtraQuestionAnswers(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader, ?SummitAttendee $previous_owner = null): void
     {
         $has_extra_question_columns = false;
         foreach ($row as $col => $value) {
@@ -4954,7 +4958,7 @@ final class SummitOrderService
         $this->attendee_repository->add($attendee, true);
         $attendee->evictAllowedBadgeFeaturesCache();
 
-        $new_answers = $this->resolveExtraQuestionColumns($summit, $attendee, $row, $reader);
+        $new_answers = $this->resolveExtraQuestionColumns($summit, $attendee, $row, $reader, $previous_owner);
 
         if (count($new_answers) === 0) return;
 
@@ -5082,14 +5086,16 @@ final class SummitOrderService
 
     /**
      * Resolves the row's extra_question:* columns to [question_id => value], applying the
-     * empty-value, unknown-question, order-scoped, not-allowed and change-lock skips.
+     * empty-value, unknown-question, order-scoped, not-allowed, unchanged-export, previous-owner
+     * and change-lock skips.
      * @param Summit $summit
      * @param SummitAttendee $attendee
      * @param array $row
      * @param CSVReader $reader
+     * @param SummitAttendee|null $previous_owner the ticket's owner before this row reassigned it
      * @return array
      */
-    private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader): array
+    private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader, ?SummitAttendee $previous_owner = null): array
     {
         $new_answers = [];
         $questions_index = $this->buildOrderExtraQuestionsIndex($summit);
@@ -5206,15 +5212,33 @@ final class SummitOrderService
             // and line breaks into a literal \n ), so a cell that reads back as exactly what the export
             // wrote for the stored answer is that answer unchanged: re-importing an unmodified export
             // must not overwrite it with the rewritten text ( nor drop a choice whose label has a comma )
-            if ($former_value !== '') {
-                $exported = str_getcsv(SummitAttendeeTicketCSVSerializer::exportedAnswerCell($question, $former_value))[0] ?? '';
-                if ($value === trim(strval($exported))) {
-                    Log::debug
+            if ($former_value !== '' && $value === $this->exportedAnswerCellValue($question, $former_value)) {
+                Log::debug
+                (
+                    sprintf
+                    (
+                        "SummitOrderService::resolveExtraQuestionColumns question %s holds the exported form of the stored answer for attendee %s, leaving it unchanged",
+                        $question_name,
+                        $attendee->getEmail()
+                    )
+                );
+                continue;
+            }
+
+            // a row that moves the ticket to another attendee usually comes from an edited export,
+            // whose answer cells still hold the previous owner's answers: a cell that is exactly what
+            // the export wrote for the previous owner's answer is not copied to the new owner
+            if (!is_null($previous_owner)) {
+                $previous_answer = $previous_owner->getExtraQuestionAnswerByQuestion($question);
+                $previous_value = is_null($previous_answer) ? '' : $previous_answer->getValue();
+                if ($previous_value !== '' && $value === $this->exportedAnswerCellValue($question, $previous_value)) {
+                    Log::warning
                     (
                         sprintf
                         (
-                            "SummitOrderService::resolveExtraQuestionColumns question %s holds the exported form of the stored answer for attendee %s, leaving it unchanged",
+                            "SummitOrderService::resolveExtraQuestionColumns question %s holds the exported answer of the ticket's previous owner %s, not copying it to attendee %s",
                             $question_name,
+                            $previous_owner->getEmail(),
                             $attendee->getEmail()
                         )
                     );
@@ -5252,6 +5276,18 @@ final class SummitOrderService
         }
 
         return $new_answers;
+    }
+
+    /**
+     * The value a ticket csv export cell holds for a stored answer, as the import reads it back.
+     * @param SummitOrderExtraQuestionType $question
+     * @param string $stored_value
+     * @return string
+     */
+    private function exportedAnswerCellValue(SummitOrderExtraQuestionType $question, string $stored_value): string
+    {
+        $exported = str_getcsv(SummitAttendeeTicketCSVSerializer::exportedAnswerCell($question, $stored_value))[0] ?? '';
+        return trim(strval($exported));
     }
 
     /**

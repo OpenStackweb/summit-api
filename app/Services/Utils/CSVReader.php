@@ -31,16 +31,23 @@ final class CSVReader implements Iterator {
      * @var array
      */
     private $header = [];
+    /**
+     * normalized header names that more than one header cell produced
+     * @var array
+     */
+    private $ambiguous_columns = [];
 
     /**
      * CSVReader constructor.
      * @param array $header
      * @param array $lines
+     * @param array $ambiguous_columns
      */
-    private function __construct(array $header, array $lines)
+    private function __construct(array $header, array $lines, array $ambiguous_columns = [])
     {
         $this->header = $header;
         $this->lines  = $lines;
+        $this->ambiguous_columns = $ambiguous_columns;
         Log::debug(sprintf("CSVReader::__construct header %s lines %s", json_encode($header), json_encode($lines)));
     }
 
@@ -53,6 +60,7 @@ final class CSVReader implements Iterator {
         try {
             $data = str_getcsv($content, "\n");
             $header = [];
+            $ambiguous_columns = [];
             $lines = [];
             foreach ($data as $idx => $row) {
                 $row = str_getcsv($row, ",");
@@ -60,10 +68,12 @@ final class CSVReader implements Iterator {
                     foreach ($row as $idx => $val) {
                         // remove BOM
                         $val = str_replace("\xEF\xBB\xBF", '', $val);
-                        // check the encoding of the header values
-                        if (mb_detect_encoding($val) == 'UTF-8')
-                            $val = iconv('utf-8', 'ascii//TRANSLIT', $val);
+                        $val = self::normalizeColumnName($val);
                         Log::debug(sprintf("CSVReader::buildFrom adding %s to header", $val));
+                        if (in_array($val, $header, true)) {
+                            Log::warning(sprintf("CSVReader::buildFrom more than one column is named %s, rows only keep the last one", $val));
+                            $ambiguous_columns[] = $val;
+                        }
                         $header[] = $val;
                     }
                     continue;
@@ -75,7 +85,7 @@ final class CSVReader implements Iterator {
                 $lines[] = $line;
 
             } //parse the items in rows
-            return new CSVReader($header, $lines);
+            return new CSVReader($header, $lines, array_values(array_unique($ambiguous_columns)));
         }
         catch(\Exception $ex){
             Log::error($ex);
@@ -88,9 +98,35 @@ final class CSVReader implements Iterator {
      * @return bool
      */
     public function hasColumn(string $colName):bool {
-        if(mb_detect_encoding($colName) == 'UTF-8')
-            $colName = iconv('utf-8', 'ascii//TRANSLIT', $colName);
-        return in_array(trim($colName), $this->header);
+        return in_array(trim(self::normalizeColumnName($colName)), $this->header);
+    }
+
+    /**
+     * True when more than one header cell produced this column name, e.g. a duplicated header or
+     * two names that transliterate alike ( "东" and "西" both become "?" ): the row only keeps the
+     * last cell, so the value can not be attributed to either column.
+     * @param string $colName
+     * @return bool
+     */
+    public function isAmbiguousColumn(string $colName):bool {
+        $colName = self::normalizeColumnName($colName);
+        // exact form for row keys, trimmed form for names built from data ( as hasColumn() )
+        return in_array($colName, $this->ambiguous_columns, true)
+            || in_array(trim($colName), $this->ambiguous_columns, true);
+    }
+
+    /**
+     * Header names are transliterated to ASCII when the file is read ( "Café" becomes "Cafe" ),
+     * so row keys are the normalized form. Callers that build a column name from data ( a badge
+     * feature name, a question label ) must normalize it the same way before using it as a row
+     * key or comparing it with one.
+     * @param string $colName
+     * @return string
+     */
+    public static function normalizeColumnName(string $colName):string {
+        if (mb_detect_encoding($colName) != 'UTF-8') return $colName;
+        $ascii = iconv('utf-8', 'ascii//TRANSLIT', $colName);
+        return $ascii === false ? $colName : $ascii;
     }
 
     /**

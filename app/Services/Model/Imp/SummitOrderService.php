@@ -42,6 +42,7 @@ use App\Services\FileSystem\IFileUploadStrategy;
 use App\Services\Model\dto\ExternalUserDTO;
 use App\Services\Model\Strategies\TicketFinder\ITicketFinderStrategyFactory;
 use App\Services\Utils\CSVReader;
+use App\ModelSerializers\Summit\Registration\SummitAttendeeTicketCSVSerializer;
 use App\Services\Utils\ILockManagerService;
 use Exception;
 use Illuminate\Http\UploadedFile;
@@ -4510,8 +4511,8 @@ final class SummitOrderService
             * ticket_promo_code (optional)
             * badge_type_id (optional)
             * badge_type_name (optional)
-            * one col per feature
-            * extra_question:{question name} (optional, one col per order extra question - Ticket/Both usage)
+            * badge_feature:{feature name} (optional, one col per badge feature; bare feature name accepted for legacy csvs)
+            * extra_question:{question name} (optional, one col per order extra question - Ticket/Both usage; label accepted too)
          */
 
         // validate format with col names
@@ -4588,6 +4589,8 @@ final class SummitOrderService
 
                     $ticket = null;
                     $attendee = null;
+                    // set when this row moves an existing ticket to another attendee
+                    $previous_owner = null;
                     // process ticket data (try to get an existent ticket)
                     if ($ticket_data_present) {
                         Log::debug("SummitOrderService::processTicketData - has ticket data present ... trying to get ticket");
@@ -4792,6 +4795,7 @@ final class SummitOrderService
 
                             if ($ticket->hasOwner() && $ticket->getOwnerEmail() != $attendee->getEmail()) {
                                 Log::debug(sprintf("SummitOrderService::processTicketData - reasigning ticket to attendee %s", $attendee->getEmail()));
+                                $previous_owner = $ticket->getOwner();
                                 $ticket->getOwner()->sendRevocationTicketEmail($ticket);
 
                                 $ticket->getOwner()->removeTicket($ticket);
@@ -4856,13 +4860,25 @@ final class SummitOrderService
                                 $badge->setType($badge_type);
 
                             $clearedFeatures = false;
+                            $feature_columns = $this->resolveBadgeFeatureColumns($summit, $reader);
+                            // a feature whose column can not be told apart keeps its current state, even
+                            // when the other features are cleared and re-set below
+                            $features_before = $badge->getFeatures()->toArray();
+                            $kept_features = [];
                             // check if we are setting any badge feature
                             Log::debug("SummitOrderService::processTicketData processing badge type features");
                             foreach ($summit->getBadgeFeaturesTypes() as $featuresType) {
                                 $feature_name = $featuresType->getName();
                                 Log::debug(sprintf("SummitOrderService::processTicketData processing badge type feature %s for ticket %s", $feature_name, $ticket->getId()));
-                                if (!$reader->hasColumn($feature_name)) {
+                                if (!array_key_exists($featuresType->getId(), $feature_columns)) {
                                     Log::debug(sprintf("SummitOrderService::processTicketData badge type feature %s does not exists as column", $feature_name));
+                                    continue;
+                                }
+                                $feature_column = $feature_columns[$featuresType->getId()];
+                                if (is_null($feature_column)) {
+                                    Log::warning(sprintf("SummitOrderService::processTicketData column of badge feature %s can not be told apart from another column, leaving the feature unchanged for ticket %s", $feature_name, $ticket->getId()));
+                                    if (in_array($featuresType, $features_before, true))
+                                        $kept_features[] = $featuresType;
                                     continue;
                                 }
 
@@ -4871,7 +4887,8 @@ final class SummitOrderService
                                     $clearedFeatures = true;
                                 }
 
-                                $mustAdd = intval($row[$feature_name]) === 1;
+                                // row keys hold the reader's ascii-transliterated header, not the raw feature name
+                                $mustAdd = intval($row[CSVReader::normalizeColumnName($feature_column)] ?? 0) === 1;
                                 if (!$mustAdd) {
                                     Log::debug(sprintf("SummitOrderService::processTicketData badge type feature %s not set for ticket %s", $feature_name, $ticket->getId()));
                                     continue;
@@ -4885,13 +4902,15 @@ final class SummitOrderService
                                 Log::debug(sprintf("SummitOrderService::processTicketData badge type feature %s set for ticket %s", $feature_name, $ticket->getId()));
                                 $badge->addFeature($feature);
                             }
+                            foreach ($kept_features as $kept_feature)
+                                $badge->addFeature($kept_feature);
                         }
                     }
 
                     // extra questions ( extra_question:{question name} columns )
                     $answers_owner = !is_null($attendee) ? $attendee : ($ticket->hasOwner() ? $ticket->getOwner() : null);
                     if (!is_null($answers_owner))
-                        $this->upsertAttendeeExtraQuestionAnswers($summit, $answers_owner, $row);
+                        $this->upsertAttendeeExtraQuestionAnswers($summit, $answers_owner, $row, $reader, $previous_owner);
                 });
             } catch (Exception $ex) {
                 Log::warning($ex);
@@ -4905,10 +4924,10 @@ final class SummitOrderService
     /**
      * Upserts attendee extra question answers from a ticket data import row
      * (one column per question, "extra_question:{question name}" naming convention).
-     * The prefix is deliberate: on this import the bare-name column namespace already belongs to
-     * badge features, and a question named like a feature would be ambiguous at parse time —
-     * additive per-name column families should be namespaced ( badge feature columns stay bare
-     * for backward compatibility with existing CSVs ).
+     * The prefix is deliberate: additive per-name column families are namespaced so their names
+     * can never collide ( badge features use "badge_feature:{name}"; the bare feature name is
+     * still accepted for backward compatibility with existing CSVs ). Questions match by name,
+     * falling back to label — the ticket csv export emits question labels as column names.
      * Unknown question names, order-scoped questions, disallowed questions and empty values are
      * skipped, never fail the row. Mandatory-question completeness is not enforced ( admin bulk load ).
      * Former answers not present on the row are carried over on a best effort basis: the shared
@@ -4918,8 +4937,10 @@ final class SummitOrderService
      * @param Summit $summit
      * @param SummitAttendee $attendee
      * @param array $row
+     * @param CSVReader $reader
+     * @param SummitAttendee|null $previous_owner the ticket's owner before this row reassigned it
      */
-    private function upsertAttendeeExtraQuestionAnswers(Summit $summit, SummitAttendee $attendee, array $row): void
+    private function upsertAttendeeExtraQuestionAnswers(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader, ?SummitAttendee $previous_owner = null): void
     {
         $has_extra_question_columns = false;
         foreach ($row as $col => $value) {
@@ -4937,7 +4958,7 @@ final class SummitOrderService
         $this->attendee_repository->add($attendee, true);
         $attendee->evictAllowedBadgeFeaturesCache();
 
-        $new_answers = $this->resolveExtraQuestionColumns($summit, $attendee, $row);
+        $new_answers = $this->resolveExtraQuestionColumns($summit, $attendee, $row, $reader, $previous_owner);
 
         if (count($new_answers) === 0) return;
 
@@ -4983,22 +5004,119 @@ final class SummitOrderService
     }
 
     /**
+     * Resolves the csv column each badge feature of the summit is read from: its canonical
+     * "badge_feature:<name>" column, or the bare "<name>" column of legacy csvs. Columns are
+     * compared in CSVReader's normalized form, where distinct names can collide ( "东" and "西"
+     * both become "?" ). A feature whose column can not be attributed to it alone maps to null;
+     * a feature with no column of its own is left out. A canonical column is reserved for its
+     * feature: a bare legacy name equal to another feature's canonical column is not read.
+     * @param Summit $summit
+     * @param CSVReader $reader
+     * @return array<int, string|null> feature id => column, or null when ambiguous
+     */
+    private function resolveBadgeFeatureColumns(Summit $summit, CSVReader $reader): array
+    {
+        $key = fn(string $column): string => trim(CSVReader::normalizeColumnName($column));
+
+        $canonical_owners = [];
+        $bare_owners = [];
+        foreach ($summit->getBadgeFeaturesTypes() as $feature) {
+            $canonical_owners[$key(self::BadgeFeatureColumnPrefix . $feature->getName())][] = $feature->getId();
+            $bare_owners[$key($feature->getName())][] = $feature->getId();
+        }
+
+        $columns = [];
+        foreach ($summit->getBadgeFeaturesTypes() as $feature) {
+            $canonical = sprintf('%s%s', self::BadgeFeatureColumnPrefix, $feature->getName());
+            if ($reader->hasColumn($canonical)) {
+                $columns[$feature->getId()] = count($canonical_owners[$key($canonical)]) === 1 && !$reader->isAmbiguousColumn($canonical)
+                    ? $canonical : null;
+                continue;
+            }
+            $bare = $feature->getName();
+            if (!$reader->hasColumn($bare) || isset($canonical_owners[$key($bare)])) continue;
+            $columns[$feature->getId()] = count($bare_owners[$key($bare)]) === 1 && !$reader->isAmbiguousColumn($bare)
+                ? $bare : null;
+        }
+
+        return $columns;
+    }
+
+    /**
+     * Builds a lookup index of the summit's order extra questions, keyed by every string a CSV
+     * column could legitimately match against: exact name, exact ( raw, as-stored ) label, and
+     * the export-sanitized label ( html_entity_decode(strip_tags(...)) — the same transform
+     * SummitAttendeeTicketCSVSerializer applies when building export headers, so a re-imported
+     * export round-trips even when the stored label contains HTML/entities, e.g. Eventbrite-
+     * seeded questions via SummitOrderExtraQuestionTypeService::seedSummitOrderExtraQuestionTypesFromEventBrite ).
+     * One pass over the ( EXTRA_LAZY ) collection per row instead of two DB round-trips per
+     * column per row.
+     *
+     * Built per row from the row's own freshly loaded summit and never kept on the service:
+     * `ISummitOrderService` is an application singleton ( a warm queue worker would resolve a
+     * later job against stale questions ), and a failed row clears the entity manager, which
+     * would detach any question entity carried over to the next row ( see processTicketData() ).
+     * @param Summit $summit
+     * @return array<string, SummitOrderExtraQuestionType[]> comparison key => [question id => question]
+     */
+    private function buildOrderExtraQuestionsIndex(Summit $summit): array
+    {
+        $by_key = [];
+        $add = function (?string $key, SummitOrderExtraQuestionType $question) use (&$by_key) {
+            if (is_null($key)) return;
+            // CSVReader transliterates header names to ascii ( "Café" -> "Cafe", U+00A0 -> " " ),
+            // so the column a question is looked up by is always in that form, and the lookup trims
+            // it: trim after normalizing, a decoded &nbsp; only becomes trimmable then
+            $key = trim(CSVReader::normalizeColumnName($key));
+            // not empty(): a question named or labelled "0" is a legitimate key
+            if ($key === '') return;
+            $by_key[$key][$question->getId()] = $question;
+        };
+
+        foreach ($summit->getOrderExtraQuestions() as $question) {
+            if (!$question instanceof SummitOrderExtraQuestionType) continue;
+            $add($question->getName(), $question);
+            $label = $question->getLabel();
+            $add($label, $question);
+            $add(html_entity_decode(strip_tags($label)), $question);
+        }
+
+        return $by_key;
+    }
+
+    /**
      * Resolves the row's extra_question:* columns to [question_id => value], applying the
-     * empty-value, unknown-question, order-scoped, not-allowed and change-lock skips.
+     * empty-value, unknown-question, order-scoped, not-allowed, unchanged-export, previous-owner
+     * and change-lock skips.
      * @param Summit $summit
      * @param SummitAttendee $attendee
      * @param array $row
+     * @param CSVReader $reader
+     * @param SummitAttendee|null $previous_owner the ticket's owner before this row reassigned it
      * @return array
      */
-    private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row): array
+    private function resolveExtraQuestionColumns(Summit $summit, SummitAttendee $attendee, array $row, CSVReader $reader, ?SummitAttendee $previous_owner = null): array
     {
         $new_answers = [];
+        $questions_index = $this->buildOrderExtraQuestionsIndex($summit);
 
         foreach ($row as $col => $value) {
 
             if (!str_starts_with(strval($col), self::ExtraQuestionColumnPrefix)) continue;
 
             $question_name = trim(substr($col, strlen(self::ExtraQuestionColumnPrefix)));
+
+            if ($reader->isAmbiguousColumn(strval($col))) {
+                Log::warning
+                (
+                    sprintf
+                    (
+                        "SummitOrderService::resolveExtraQuestionColumns more than one csv column is named %s, its value can not be attributed, skipping it",
+                        $col
+                    )
+                );
+                continue;
+            }
             $value = trim(strval($value));
 
             if ($value === '') {
@@ -5014,8 +5132,18 @@ final class SummitOrderService
                 continue;
             }
 
-            $question = $summit->getOrderExtraQuestionByName($question_name);
-            if (is_null($question)) {
+            // match by name, by raw label, and by the export-sanitized label ( the ticket csv
+            // export emits html_entity_decode(strip_tags($label)) as the column name, so a
+            // re-imported export must resolve against that sanitized form, not just the raw
+            // stored label — see buildOrderExtraQuestionsIndex() ); each candidate is vetted for
+            // usage / attendee eligibility before deciding ambiguity, so a question that could
+            // never take this answer ( order scoped or not allowed for the attendee ) can not
+            // shadow a legitimate match; only when two eligible questions remain — one
+            // question's name is another question's label — is the column truly ambiguous and
+            // skipped, rather than silently filing the answer under the wrong question
+            $candidates = $questions_index[$question_name] ?? [];
+
+            if (count($candidates) === 0) {
                 Log::warning
                 (
                     sprintf
@@ -5028,24 +5156,68 @@ final class SummitOrderService
                 continue;
             }
 
-            if ($question->getUsage() === SummitOrderExtraQuestionTypeConstants::OrderQuestionUsage) {
+            $eligible = [];
+            foreach ($candidates as $candidate) {
+                if ($candidate->getUsage() === SummitOrderExtraQuestionTypeConstants::OrderQuestionUsage) {
+                    Log::warning
+                    (
+                        sprintf
+                        (
+                            "SummitOrderService::resolveExtraQuestionColumns question %s ( column %s ) is order scoped, can not be answered per attendee, skipping it",
+                            $candidate->getId(),
+                            $question_name
+                        )
+                    );
+                    continue;
+                }
+                if (!$attendee->isAllowedQuestion($candidate)) {
+                    Log::warning
+                    (
+                        sprintf
+                        (
+                            "SummitOrderService::resolveExtraQuestionColumns question %s ( column %s ) is not allowed for attendee %s, skipping it",
+                            $candidate->getId(),
+                            $question_name,
+                            $attendee->getEmail()
+                        )
+                    );
+                    continue;
+                }
+                $eligible[$candidate->getId()] = $candidate;
+            }
+
+            if (count($eligible) === 0) continue;
+
+            if (count($eligible) > 1) {
                 Log::warning
                 (
                     sprintf
                     (
-                        "SummitOrderService::resolveExtraQuestionColumns question %s is order scoped, can not be answered per attendee, skipping it",
-                        $question_name
+                        "SummitOrderService::resolveExtraQuestionColumns column %s is ambiguous on summit %s ( name of question %s, label of question %s ), skipping it",
+                        $question_name,
+                        $summit->getId(),
+                        array_keys($eligible)[0],
+                        array_keys($eligible)[1]
                     )
                 );
                 continue;
             }
 
-            if (!$attendee->isAllowedQuestion($question)) {
-                Log::warning
+            $question = reset($eligible);
+
+            $former_answer = $attendee->getExtraQuestionAnswerByQuestion($question);
+            $former_value = is_null($former_answer) ? '' : $former_answer->getValue();
+
+            // the export rewrites answers on the way out ( CSVExporter::cleanData() turns "," into "-"
+            // and line breaks into a literal \n ), so a cell that reads back as exactly what the export
+            // wrote for the stored answer is that answer unchanged: re-importing an unmodified export
+            // must not overwrite it with the rewritten text ( nor drop a choice whose label has a comma )
+            if ($former_value !== '' && $value === $this->exportedAnswerCellValue($question, $former_value)) {
+                Log::debug
                 (
                     sprintf
                     (
-                        "SummitOrderService::resolveExtraQuestionColumns question %s is not allowed for attendee %s, skipping it",
+                        "SummitOrderService::resolveExtraQuestionColumns question %s holds the exported form of the stored answer for attendee %s, leaving it unchanged",
                         $question_name,
                         $attendee->getEmail()
                     )
@@ -5053,13 +5225,31 @@ final class SummitOrderService
                 continue;
             }
 
+            // a row that moves the ticket to another attendee usually comes from an edited export,
+            // whose answer cells still hold the previous owner's answers: a cell that is exactly what
+            // the export wrote for the previous owner's answer is not copied to the new owner
+            if (!is_null($previous_owner)) {
+                $previous_answer = $previous_owner->getExtraQuestionAnswerByQuestion($question);
+                $previous_value = is_null($previous_answer) ? '' : $previous_answer->getValue();
+                if ($previous_value !== '' && $value === $this->exportedAnswerCellValue($question, $previous_value)) {
+                    Log::warning
+                    (
+                        sprintf
+                        (
+                            "SummitOrderService::resolveExtraQuestionColumns question %s holds the exported answer of the ticket's previous owner %s, not copying it to attendee %s",
+                            $question_name,
+                            $previous_owner->getEmail(),
+                            $attendee->getEmail()
+                        )
+                    );
+                    continue;
+                }
+            }
+
             if ($question->allowsValues()) {
                 $value = $this->resolveListQuestionValue($question, $value);
                 if (is_null($value)) continue;
             }
-
-            $former_answer = $attendee->getExtraQuestionAnswerByQuestion($question);
-            $former_value = is_null($former_answer) ? '' : $former_answer->getValue();
 
             // list answers compare as sets: the same selection in a different order is not a change
             if ($question->allowsValues() && !empty($former_value)) {
@@ -5089,9 +5279,23 @@ final class SummitOrderService
     }
 
     /**
+     * The value a ticket csv export cell holds for a stored answer, as the import reads it back.
+     * @param SummitOrderExtraQuestionType $question
+     * @param string $stored_value
+     * @return string
+     */
+    private function exportedAnswerCellValue(SummitOrderExtraQuestionType $question, string $stored_value): string
+    {
+        $exported = str_getcsv(SummitAttendeeTicketCSVSerializer::exportedAnswerCell($question, $stored_value))[0] ?? '';
+        return trim(strval($exported));
+    }
+
+    /**
      * Resolves a list-question csv cell ( value name / label / raw value id per token, "|" separated
      * for multi value ) to the stored form: sorted value ids joined by the question-choices separator.
-     * Returns null when no token resolves or when multiple values hit a single-value question.
+     * Returns null, so the whole cell is skipped, when a token does not resolve to exactly one choice
+     * ( saving the other tokens would silently drop that choice from a stored answer ), when no token
+     * is given, or when multiple values hit a single-value question.
      * @param SummitOrderExtraQuestionType $question
      * @param string $value
      * @return string|null
@@ -5100,12 +5304,28 @@ final class SummitOrderService
     {
         $value_ids = [];
 
-        foreach (explode('|', $value) as $v) {
+        foreach (explode(self::ExtraQuestionValueSeparator, $value) as $v) {
             $v = trim($v);
             if ($v === '') continue;
-            $question_value = $question->getValueByName($v);
-            if (is_null($question_value))
-                $question_value = $question->getValueByLabel($v);
+            $by_name = $question->getValueByName($v);
+            $by_label = $question->getValueByLabel($v);
+            // names are unique among names and labels among labels, but a choice can be labelled
+            // with another choice's name; the export writes labels, so neither reading is safe
+            if (!is_null($by_name) && !is_null($by_label) && $by_name->getId() !== $by_label->getId()) {
+                Log::warning
+                (
+                    sprintf
+                    (
+                        "SummitOrderService::resolveListQuestionValue value %s is the name of choice %s and the label of choice %s on question %s, skipping the cell",
+                        $v,
+                        $by_name->getId(),
+                        $by_label->getId(),
+                        $question->getName()
+                    )
+                );
+                return null;
+            }
+            $question_value = $by_name ?? $by_label;
             if (is_null($question_value) && ctype_digit($v))
                 $question_value = $question->getValueById(intval($v));
             if (is_null($question_value)) {
@@ -5113,12 +5333,12 @@ final class SummitOrderService
                 (
                     sprintf
                     (
-                        "SummitOrderService::resolveListQuestionValue value %s does not exist on question %s, skipping it",
+                        "SummitOrderService::resolveListQuestionValue value %s does not exist on question %s, skipping the cell",
                         $v,
                         $question->getName()
                     )
                 );
-                continue;
+                return null;
             }
             $value_ids[] = $question_value->getId();
         }

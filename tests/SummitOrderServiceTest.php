@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use App\Http\Utils\CSVExporter;
 use App\Jobs\Emails\Registration\Reminders\SummitOrderReminderEmail;
 use App\Jobs\Emails\Registration\Reminders\SummitTicketReminderEmail;
 use App\Jobs\Emails\RevocationTicketEmail;
@@ -67,6 +68,7 @@ use models\summit\SummitOrderExtraQuestionAnswer;
 use models\summit\SummitOrderExtraQuestionType;
 use models\summit\SummitOrderExtraQuestionTypeConstants;
 use models\summit\SummitTicketType;
+use ModelSerializers\SerializerRegistry;
 
 /**
  * Class SummitOrderServiceTest
@@ -550,12 +552,13 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
         string $name,
         string $type = ExtraQuestionTypeConstants::TextQuestionType,
         array $values = [],
-        string $usage = SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage
+        string $usage = SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+        ?string $label = null
     ): SummitOrderExtraQuestionType
     {
         $question = new SummitOrderExtraQuestionType();
         $question->setName($name);
-        $question->setLabel($name);
+        $question->setLabel($label ?? $name);
         $question->setType($type);
         $question->setUsage($usage);
 
@@ -1358,6 +1361,762 @@ CSV;
         $answer = $attendee->getExtraQuestionAnswerByQuestion($question);
         $this->assertNotNull($answer);
         $this->assertEquals('Meat', $answer->getValue());
+    }
+
+    public function testImportTicketDataAcceptsPrefixedBadgeFeatureColumns()
+    {
+        Queue::fake();
+
+        $feature1 = new SummitBadgeFeatureType();
+        $feature1->setName('FEATURE 1');
+        self::$summit->addFeatureType($feature1);
+
+        $feature2 = new SummitBadgeFeatureType();
+        $feature2->setName('FEATURE 2');
+        self::$summit->addFeatureType($feature2);
+
+        $ticket = $this->getUnassignedTicket();
+        $ticket->getBadge()->addFeature($feature1);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        // canonical namespaced feature columns ( the bare-name form stays covered by
+        // testImportTicketDataBadgeFeaturesStillClearedAndReSet )
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:FEATURE 1,badge_feature:FEATURE 2
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,0,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        $this->assertEquals(['FEATURE 2'], $feature_names);
+    }
+
+    public function testImportTicketDataMatchesExtraQuestionByLabel()
+    {
+        Queue::fake();
+
+        // the ticket csv export emits question labels as column names, so import
+        // matches by name and by label ( ambiguous name/label collisions are skipped —
+        // see testImportTicketDataSkipsAmbiguousExtraQuestionColumn )
+        $question = $this->insertOrderExtraQuestion
+        (
+            'DIET_REQ',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            'Dietary Requirements'
+        );
+
+        $ticket = $this->getUnassignedTicket();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,extra_question:Dietary Requirements
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,Vegan
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($attendee);
+        $answer = $attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer);
+        $this->assertEquals('Vegan', $answer->getValue());
+    }
+
+    public function testImportTicketDataSkipsAmbiguousExtraQuestionColumn()
+    {
+        Queue::fake();
+
+        // question A's NAME equals question B's LABEL — the column is ambiguous and must be
+        // skipped, never silently filed under either question
+        $question_a = $this->insertOrderExtraQuestion
+        (
+            'Shirt',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            'Question A Label'
+        );
+        $question_b = $this->insertOrderExtraQuestion
+        (
+            'B_INTERNAL_NAME',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            'Shirt'
+        );
+
+        $ticket = $this->getUnassignedTicket();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,extra_question:Shirt
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,Large
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        // row still processes ( attendee created ), the ambiguous column is skipped entirely
+        $attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($attendee);
+        $this->assertNull($attendee->getExtraQuestionAnswerByQuestion($question_a));
+        $this->assertNull($attendee->getExtraQuestionAnswerByQuestion($question_b));
+        $this->assertCount(0, $attendee->getExtraQuestionAnswers());
+    }
+
+    public function testImportTicketDataIneligibleQuestionDoesNotMakeColumnAmbiguous()
+    {
+        Queue::fake();
+
+        // question A's NAME equals question B's LABEL, but B is order scoped so it was
+        // never a real candidate — the column must resolve to A, not be skipped as
+        // ambiguous ( ambiguity is decided among eligible questions only )
+        $question_a = $this->insertOrderExtraQuestion
+        (
+            'Shirt',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            'Question A Label'
+        );
+        $question_b = $this->insertOrderExtraQuestion
+        (
+            'B_INTERNAL_NAME',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::OrderQuestionUsage,
+            'Shirt'
+        );
+
+        $ticket = $this->getUnassignedTicket();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,extra_question:Shirt
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,Large
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($attendee);
+        $answer = $attendee->getExtraQuestionAnswerByQuestion($question_a);
+        $this->assertNotNull($answer);
+        $this->assertEquals('Large', $answer->getValue());
+        $this->assertNull($attendee->getExtraQuestionAnswerByQuestion($question_b));
+    }
+
+    public function testTicketCSVExportHtmlEntityLabelRoundTripsThroughImport()
+    {
+        Queue::fake();
+
+        // label as stored e.g. by the Eventbrite ingestion path
+        // ( SummitOrderExtraQuestionTypeService::seedSummitOrderExtraQuestionTypesFromEventBrite )
+        // or by an admin entering basic markup through the normal API ( HTMLPurifier permits
+        // <b>/<i>/<a>/... by default ) — the raw stored label contains an HTML entity, but the
+        // export header is the sanitized ( html_entity_decode(strip_tags(...)) ) form
+        $question = $this->insertOrderExtraQuestion
+        (
+            'DIET_REQ',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            'Caf&eacute; Preference'
+        );
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        // export: header is the sanitized label, not the raw stored one
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => 'Vegan']],
+            ]);
+
+        $question_column = 'extra_question:Café Preference';
+        $this->assertArrayHasKey($question_column, $values);
+        $this->assertEquals('Vegan', $values[$question_column]);
+
+        // re-import the exact exported header + cell, verbatim, for a new attendee — must resolve
+        // against the sanitized label, since getOrderExtraQuestionByLabel()'s raw-label match can
+        // never equal the sanitized exported header
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,Vegan
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $answer = $new_attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer, 'expected the CSV export/import round trip to preserve the answer');
+        $this->assertEquals('Vegan', $answer->getValue());
+    }
+
+    public function testTicketCSVExportMultiValueAnswerRoundTripsThroughImport()
+    {
+        Queue::fake();
+
+        $question = $this->insertOrderExtraQuestion
+        (
+            'T-Shirt Size',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Small', 'Large']
+        );
+
+        $small_id = $question->getValueByName('Small')->getId();
+        $large_id = $question->getValueByName('Large')->getId();
+        $stored_value = sprintf('%s,%s', $small_id, $large_id);
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        // export: headers use the import's column prefix, multi-value cells the import's "|" separator
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => $stored_value]],
+            ]);
+
+        $question_column = 'extra_question:T-Shirt Size';
+        $this->assertArrayHasKey($question_column, $values);
+        $this->assertEquals('Small|Large', $values[$question_column]);
+
+        // ... and the exported cell re-imports as-is for a new attendee
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,{$values[$question_column]}
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $answer = $new_attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer);
+
+        $expected_value_ids = [$small_id, $large_id];
+        sort($expected_value_ids);
+        $this->assertEquals(implode(',', $expected_value_ids), $answer->getValue());
+    }
+
+    public function testTicketCSVExportKeepsChoiceLabelledZeroThroughImport()
+    {
+        Queue::fake();
+
+        // "0" is a real choice label ( e.g. number of guests ), not an empty one
+        $question = $this->insertOrderExtraQuestion
+        (
+            'Extra Guests',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['0', '1']
+        );
+
+        $zero_id = $question->getValueByName('0')->getId();
+        $one_id = $question->getValueByName('1')->getId();
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => sprintf('%s,%s', $zero_id, $one_id)]],
+            ]);
+
+        $question_column = 'extra_question:Extra Guests';
+        $this->assertEquals('0|1', $values[$question_column]);
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,{$values[$question_column]}
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $answer = $new_attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer);
+
+        $expected_value_ids = [$zero_id, $one_id];
+        sort($expected_value_ids);
+        $this->assertEquals(implode(',', $expected_value_ids), $answer->getValue());
+    }
+
+    public function testImportTicketDataAcceptsNonAsciiBadgeFeatureColumn()
+    {
+        Queue::fake();
+
+        // CSVReader transliterates header names to ascii, so the row key for this column is
+        // "badge_feature:Cafe Access", not the feature's real name
+        $feature = new SummitBadgeFeatureType();
+        $feature->setName('Café Access');
+        self::$summit->addFeatureType($feature);
+
+        $ticket = $this->getUnassignedTicket();
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        // the header exactly as the ticket csv export emits it
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:Café Access
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $badge_feature) {
+            $feature_names[] = $badge_feature->getName();
+        }
+        $this->assertEquals(['Café Access'], $feature_names);
+    }
+
+    public function testTicketCSVExportLabelWithNbspEntitiesRoundTripsThroughImport()
+    {
+        Queue::fake();
+
+        // "&nbsp;" decodes to U+00A0 in the export header; trim() keeps it, but the csv reader's
+        // transliteration turns it into a plain space
+        $question = $this->insertOrderExtraQuestion
+        (
+            'DIET_NBSP',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+            '&nbsp;Diet&nbsp;'
+        );
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => 'Vegan']],
+            ]);
+
+        $question_column = "extra_question:\u{00A0}Diet\u{00A0}";
+        $this->assertArrayHasKey($question_column, $values);
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,Vegan
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $answer = $new_attendee->getExtraQuestionAnswerByQuestion($question);
+        $this->assertNotNull($answer, 'expected the CSV export/import round trip to preserve the answer');
+        $this->assertEquals('Vegan', $answer->getValue());
+    }
+
+    public function testImportTicketDataLeavesBadgeFeaturesWithCollidingColumnsUnchanged()
+    {
+        Queue::fake();
+
+        // "东" and "西" both transliterate to "?", so their columns both arrive as
+        // "badge_feature:?" and the reader keeps only the last cell: neither can be read
+        $feature1 = new SummitBadgeFeatureType();
+        $feature1->setName('FEATURE 1');
+        self::$summit->addFeatureType($feature1);
+
+        $east = new SummitBadgeFeatureType();
+        $east->setName('东');
+        self::$summit->addFeatureType($east);
+
+        $west = new SummitBadgeFeatureType();
+        $west->setName('西');
+        self::$summit->addFeatureType($west);
+
+        $ticket = $this->getUnassignedTicket();
+        $ticket->getBadge()->addFeature($east);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        // the badge as the export writes it: east set, west not
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:FEATURE 1,badge_feature:东,badge_feature:西
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1,1,0
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        sort($feature_names);
+        $this->assertEquals(['FEATURE 1', '东'], $feature_names);
+    }
+
+    public function testImportTicketDataLeavesBadgeFeaturesSharingOneColumnUnchanged()
+    {
+        Queue::fake();
+
+        // a single "badge_feature:东" column normalizes to "badge_feature:?", which is also
+        // "西"'s canonical column: the file has no duplicate header, but the cell can not be
+        // attributed to either feature
+        $east = new SummitBadgeFeatureType();
+        $east->setName('东');
+        self::$summit->addFeatureType($east);
+
+        $west = new SummitBadgeFeatureType();
+        $west->setName('西');
+        self::$summit->addFeatureType($west);
+
+        $ticket = $this->getUnassignedTicket();
+        $ticket->getBadge()->addFeature($east);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:东
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        $this->assertEquals(['东'], $feature_names);
+    }
+
+    public function testImportTicketDataReimportedExportDoesNotRewriteAnswers()
+    {
+        Queue::fake();
+
+        // with answer updates allowed, nothing but this guard keeps the rewritten cells from
+        // replacing the stored answers
+        self::$summit->setAllowUpdateAttendeeExtraQuestions(true);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $company = $this->insertOrderExtraQuestion('Company Name');
+        $notes = $this->insertOrderExtraQuestion('Notes');
+        $diet = $this->insertOrderExtraQuestion
+        (
+            'Diet',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Vegan', 'Nuts, Gluten free']
+        );
+        $diet_value_ids = [$diet->getValueByName('Vegan')->getId(), $diet->getValueByName('Nuts, Gluten free')->getId()];
+        sort($diet_value_ids);
+        $diet_value = implode(',', $diet_value_ids);
+
+        $attendee = $this->getDefaultAttendee();
+        Cache::forget(sprintf("SummitAttendee.canChangeAnswerValue.%s", $attendee->getId()));
+        $this->insertExtraQuestionAnswer($attendee, $company, 'Acme, Inc.');
+        $this->insertExtraQuestionAnswer($attendee, $notes, "line1\nline2");
+        $this->insertExtraQuestionAnswer($attendee, $diet, $diet_value);
+
+        $ticket = $attendee->getTickets()->first();
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$company, $notes, $diet],
+                'answers_by_owner' => [$attendee->getId() => [
+                    $company->getId() => 'Acme, Inc.',
+                    $notes->getId() => "line1\nline2",
+                    $diet->getId() => $diet_value,
+                ]],
+            ]);
+
+        // the columns the import reads, written by the real exporter and re-imported unmodified
+        $row = array_filter
+        (
+            $values,
+            fn($column) => in_array($column, ['number', 'attendee_email']) || str_starts_with($column, 'extra_question:'),
+            ARRAY_FILTER_USE_KEY
+        );
+        $csv_content = CSVExporter::getInstance()->export([$row]);
+        $this->assertStringContainsString('Acme- Inc.', $csv_content);
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $this->assertEquals('Acme, Inc.', $attendee->getExtraQuestionAnswerByQuestion($company)->getValue());
+        $this->assertEquals("line1\nline2", $attendee->getExtraQuestionAnswerByQuestion($notes)->getValue());
+        $this->assertEquals($diet_value, $attendee->getExtraQuestionAnswerByQuestion($diet)->getValue());
+    }
+
+    public function testImportTicketDataReassignedExportDoesNotCopyPreviousOwnersAnswers()
+    {
+        Queue::fake();
+
+        $company = $this->insertOrderExtraQuestion('Company Name');
+        $diet = $this->insertOrderExtraQuestion
+        (
+            'Diet',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Vegan', 'Nuts, Gluten free']
+        );
+        $diet_value_ids = [$diet->getValueByName('Vegan')->getId(), $diet->getValueByName('Nuts, Gluten free')->getId()];
+        sort($diet_value_ids);
+        $diet_value = implode(',', $diet_value_ids);
+
+        $previous_owner = $this->getDefaultAttendee();
+        $this->insertExtraQuestionAnswer($previous_owner, $company, 'Acme, Inc.');
+        $this->insertExtraQuestionAnswer($previous_owner, $diet, $diet_value);
+
+        $ticket = $previous_owner->getTickets()->first();
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$company, $diet],
+                'answers_by_owner' => [$previous_owner->getId() => [
+                    $company->getId() => 'Acme, Inc.',
+                    $diet->getId() => $diet_value,
+                ]],
+            ]);
+
+        // the export round-trip reassigns the ticket by editing the attendee columns; the answer
+        // cells still hold the previous owner's answers, except the one the admin rewrote
+        $row = array_filter
+        (
+            $values,
+            fn($column) => in_array($column, ['number', 'attendee_email', 'attendee_first_name', 'attendee_last_name'])
+                || str_starts_with($column, 'extra_question:'),
+            ARRAY_FILTER_USE_KEY
+        );
+        $new_owner_email = sprintf('new.owner+%s@nowhere.com', uniqid());
+        $row['attendee_email'] = $new_owner_email;
+        $row['attendee_first_name'] = 'New';
+        $row['attendee_last_name'] = 'Owner';
+        $row['extra_question:Company Name'] = 'Globex';
+
+        $service = $this->buildTicketDataImportService(CSVExporter::getInstance()->export([$row]));
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_owner = $ticket->getOwner();
+        $this->assertEquals($new_owner_email, $new_owner->getEmail());
+        // typed by the admin: applied
+        $this->assertEquals('Globex', $new_owner->getExtraQuestionAnswerByQuestion($company)->getValue());
+        // left as exported: the previous owner's answer, not the new owner's
+        $this->assertNull($new_owner->getExtraQuestionAnswerByQuestion($diet));
+        $this->assertEquals('Acme, Inc.', $previous_owner->getExtraQuestionAnswerByQuestion($company)->getValue());
+        $this->assertEquals($diet_value, $previous_owner->getExtraQuestionAnswerByQuestion($diet)->getValue());
+    }
+
+    public function testImportTicketDataSkipsExtraQuestionColumnSharedByAnotherColumn()
+    {
+        Queue::fake();
+
+        // both labels transliterate to "??"; the order scoped question can not take an attendee
+        // answer, so the column resolves to the ticket question, but the row only holds the
+        // last cell, which belongs to the order scoped question
+        $question = $this->insertOrderExtraQuestion
+        (
+            '饮食',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage
+        );
+        $this->insertOrderExtraQuestion
+        (
+            '尺码',
+            ExtraQuestionTypeConstants::TextQuestionType,
+            [],
+            SummitOrderExtraQuestionTypeConstants::OrderQuestionUsage
+        );
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,extra_question:饮食,extra_question:尺码
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,Vegan,XL
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        $this->assertNull($new_attendee->getExtraQuestionAnswerByQuestion($question));
+    }
+
+    public function testImportTicketDataLegacyBadgeFeatureColumnIsNotAnotherFeaturesColumn()
+    {
+        Queue::fake();
+
+        $vip = new SummitBadgeFeatureType();
+        $vip->setName('VIP');
+        self::$summit->addFeatureType($vip);
+
+        // a feature literally named like VIP's canonical column: its own canonical column is
+        // "badge_feature:badge_feature:VIP", and the legacy bare-name fallback must not read VIP's
+        $prefixed = new SummitBadgeFeatureType();
+        $prefixed->setName('badge_feature:VIP');
+        self::$summit->addFeatureType($prefixed);
+
+        $ticket = $this->getUnassignedTicket();
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,badge_type_name,badge_feature:VIP
+{$ticket->getNumber()},new.attendee@nowhere.com,New,Attendee,BADGE TYPE1,1
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $feature_names = [];
+        foreach ($ticket->getBadge()->getFeatures() as $feature) {
+            $feature_names[] = $feature->getName();
+        }
+        $this->assertEquals(['VIP'], $feature_names);
+    }
+
+    public function testTicketCSVExportChoiceLabelledLikeAnotherChoiceIsNotImportedAsThatChoice()
+    {
+        Queue::fake();
+
+        // the API only keeps names unique among names and labels among labels, so choice A
+        // can be labelled with choice B's name
+        $question = $this->insertOrderExtraQuestion('Seat', ExtraQuestionTypeConstants::RadioButtonListQuestionType);
+        $a = new ExtraQuestionTypeValue();
+        $a->setValue('a');
+        $a->setLabel('b');
+        $question->addValue($a);
+        $b = new ExtraQuestionTypeValue();
+        $b->setValue('b');
+        $b->setLabel('Bee');
+        $question->addValue($b);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => strval($a->getId())]],
+            ]);
+
+        $question_column = 'extra_question:Seat';
+        $this->assertEquals('b', $values[$question_column]);
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,{$values[$question_column]}
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        // "b" is A's label and B's name: refusing it beats filing the answer under B
+        $this->assertNull($new_attendee->getExtraQuestionAnswerByQuestion($question));
+    }
+
+    public function testImportTicketDataEditedListCellWithUnresolvableTokenLeavesAnswerUnchanged()
+    {
+        Queue::fake();
+
+        self::$summit->setAllowUpdateAttendeeExtraQuestions(true);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $diet = $this->insertOrderExtraQuestion
+        (
+            'Diet',
+            ExtraQuestionTypeConstants::CheckBoxListQuestionType,
+            ['Vegan', 'Nuts, Gluten free', 'Kosher']
+        );
+        // "b" is choice A's label and choice B's name
+        $extras = $this->insertOrderExtraQuestion('Extras', ExtraQuestionTypeConstants::CheckBoxListQuestionType);
+        foreach ([['a', 'b'], ['b', 'Bee'], ['c', 'Sea']] as [$name, $label]) {
+            $choice = new ExtraQuestionTypeValue();
+            $choice->setValue($name);
+            $choice->setLabel($label);
+            $extras->addValue($choice);
+        }
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $diet_ids = [$diet->getValueByName('Vegan')->getId(), $diet->getValueByName('Nuts, Gluten free')->getId()];
+        sort($diet_ids);
+        $diet_value = implode(',', $diet_ids);
+        $extras_ids = [$extras->getValueByName('b')->getId(), $extras->getValueByName('c')->getId()];
+        sort($extras_ids);
+        $extras_value = implode(',', $extras_ids);
+
+        $attendee = $this->getDefaultAttendee();
+        Cache::forget(sprintf("SummitAttendee.canChangeAnswerValue.%s", $attendee->getId()));
+        $this->insertExtraQuestionAnswer($attendee, $diet, $diet_value);
+        $this->insertExtraQuestionAnswer($attendee, $extras, $extras_value);
+
+        $ticket = $attendee->getTickets()->first();
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$diet, $extras],
+                'answers_by_owner' => [$attendee->getId() => [
+                    $diet->getId() => $diet_value,
+                    $extras->getId() => $extras_value,
+                ]],
+            ]);
+        $row = array_filter
+        (
+            $values,
+            fn($column) => in_array($column, ['number', 'attendee_email']) || str_starts_with($column, 'extra_question:'),
+            ARRAY_FILTER_USE_KEY
+        );
+        // the admin adds a choice to each exported cell; one token of each cell can not be told
+        // apart: "Nuts- Gluten free" is the export's rewrite of a label, "b" is ambiguous
+        $row['extra_question:Diet'] .= '|Kosher';
+        $row['extra_question:Extras'] = 'Sea|b';
+        $csv_content = CSVExporter::getInstance()->export([$row]);
+        $this->assertStringContainsString('Vegan|Nuts- Gluten free|Kosher', $csv_content);
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        // saving the tokens that did resolve would silently drop a stored choice
+        $this->assertEquals($diet_value, $attendee->getExtraQuestionAnswerByQuestion($diet)->getValue());
+        $this->assertEquals($extras_value, $attendee->getExtraQuestionAnswerByQuestion($extras)->getValue());
     }
 
     public function testImportTicketDataCreatesBadgeWhenTicketHasNone()

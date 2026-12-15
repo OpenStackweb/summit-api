@@ -72,4 +72,19 @@ CSV;
 
     }
 
+    public function testHeadersThatNormalizeToTheSameNameAreAmbiguous()
+    {
+        // both transliterate to "badge_feature:?", so the row keeps only the last cell
+        $data = <<<CSV
+email,badge_feature:东,badge_feature:西
+sadan@sna.com,1,0
+CSV;
+
+        $reader = CSVReader::buildFrom($data);
+
+        $this->assertTrue($reader->isAmbiguousColumn("badge_feature:东"));
+        $this->assertTrue($reader->isAmbiguousColumn("badge_feature:西"));
+        $this->assertFalse($reader->isAmbiguousColumn("email"));
+    }
+
 }

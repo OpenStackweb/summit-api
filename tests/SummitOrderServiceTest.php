@@ -1887,6 +1887,53 @@ CSV;
         $this->assertEquals(['VIP'], $feature_names);
     }
 
+    public function testTicketCSVExportChoiceLabelledLikeAnotherChoiceIsNotImportedAsThatChoice()
+    {
+        Queue::fake();
+
+        // the API only keeps names unique among names and labels among labels, so choice A
+        // can be labelled with choice B's name
+        $question = $this->insertOrderExtraQuestion('Seat', ExtraQuestionTypeConstants::RadioButtonListQuestionType);
+        $a = new ExtraQuestionTypeValue();
+        $a->setValue('a');
+        $a->setLabel('b');
+        $question->addValue($a);
+        $b = new ExtraQuestionTypeValue();
+        $b->setValue('b');
+        $b->setLabel('Bee');
+        $question->addValue($b);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $attendee = $this->getDefaultAttendee();
+        $ticket = $attendee->getTickets()->first();
+
+        $values = SerializerRegistry::getInstance()
+            ->getSerializer($ticket, SerializerRegistry::SerializerType_CSV)
+            ->serialize(null, [], [], [
+                'ticket_questions' => [$question],
+                'answers_by_owner' => [$attendee->getId() => [$question->getId() => strval($a->getId())]],
+            ]);
+
+        $question_column = 'extra_question:Seat';
+        $this->assertEquals('b', $values[$question_column]);
+
+        $unassigned = $this->getUnassignedTicket();
+        $csv_content = <<<CSV
+number,attendee_email,attendee_first_name,attendee_last_name,{$question_column}
+{$unassigned->getNumber()},new.attendee@nowhere.com,New,Attendee,{$values[$question_column]}
+CSV;
+
+        $service = $this->buildTicketDataImportService($csv_content);
+        $service->processTicketData(self::$summit->getId(), 'tickets.csv');
+
+        $new_attendee = App::make(ISummitAttendeeRepository::class)
+            ->getBySummitAndEmail(self::$summit, 'new.attendee@nowhere.com');
+        $this->assertNotNull($new_attendee);
+        // "b" is A's label and B's name: refusing it beats filing the answer under B
+        $this->assertNull($new_attendee->getExtraQuestionAnswerByQuestion($question));
+    }
+
     public function testImportTicketDataCreatesBadgeWhenTicketHasNone()
     {
         Queue::fake();

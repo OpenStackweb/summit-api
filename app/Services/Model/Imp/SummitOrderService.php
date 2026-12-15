@@ -5248,9 +5248,25 @@ final class SummitOrderService
         foreach (explode(self::ExtraQuestionValueSeparator, $value) as $v) {
             $v = trim($v);
             if ($v === '') continue;
-            $question_value = $question->getValueByName($v);
-            if (is_null($question_value))
-                $question_value = $question->getValueByLabel($v);
+            $by_name = $question->getValueByName($v);
+            $by_label = $question->getValueByLabel($v);
+            // names are unique among names and labels among labels, but a choice can be labelled
+            // with another choice's name; the export writes labels, so neither reading is safe
+            if (!is_null($by_name) && !is_null($by_label) && $by_name->getId() !== $by_label->getId()) {
+                Log::warning
+                (
+                    sprintf
+                    (
+                        "SummitOrderService::resolveListQuestionValue value %s is the name of choice %s and the label of choice %s on question %s, skipping it",
+                        $v,
+                        $by_name->getId(),
+                        $by_label->getId(),
+                        $question->getName()
+                    )
+                );
+                continue;
+            }
+            $question_value = $by_name ?? $by_label;
             if (is_null($question_value) && ctype_digit($v))
                 $question_value = $question->getValueById(intval($v));
             if (is_null($question_value)) {

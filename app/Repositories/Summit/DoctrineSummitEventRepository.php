@@ -58,6 +58,14 @@ final class DoctrineSummitEventRepository
         SummitGroupEvent::ClassName,
     ];
 
+    /**
+     * Event duration in seconds: computed from the dates when both are set,
+     * otherwise the stored duration. Shared by the duration filter and order.
+     */
+    private const DurationSQL = <<<SQL
+CASE WHEN e.start_date is NULL OR e.end_date IS NULL THEN e.duration
+ELSE TIMESTAMPDIFF(SECOND, e.start_date, e.end_date) END
+SQL;
 
     private function ensureJoin(QueryBuilder $qb, string $alias): void
     {
@@ -212,6 +220,7 @@ final class DoctrineSummitEventRepository
             'presentation_attendee_vote_date' => 'av.created:datetime_epoch|' . SilverstripeBaseModel::DefaultTimeZone,
             'votes_count' => new DoctrineHavingFilterMapping("", "av.presentation", "count(av.id) :operator :value"),
             'speakers_count' => "SIZE(p.speakers) :operator :value",
+            'duration' => Filter::buildIntField(self::DurationSQL),
             'selection_status' => new DoctrineSwitchFilterMapping([
                     'pending' => new DoctrineCaseFilterMapping(
                         "pending",
@@ -349,10 +358,7 @@ final class DoctrineSummitEventRepository
             'created' => 'e.created',
             'last_edited' => 'e.last_edited',
             'custom_order' => 'p.custom_order',
-            'duration' => <<<SQL
-CASE WHEN e.start_date is NULL OR e.end_date IS NULL THEN e.duration
-ELSE TIMESTAMPDIFF(SECOND, e.start_date, e.end_date) END
-SQL,
+            'duration' => self::DurationSQL,
             'page_random' => 'RAND()',
             'random' => 'RAND()',
             'level' => <<<SQL

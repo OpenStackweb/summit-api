@@ -13,6 +13,7 @@
  * limitations under the License.
  **/
 
+use App\Security\SpeakerEmailAccess;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use models\oauth2\IResourceServerContext;
@@ -82,6 +83,37 @@ class RetrieveAllSummitEventsBySummitStrategy extends RetrieveSummitEventsStrate
         if (is_null($this->summit)) throw new EntityNotFoundException('summit not found!');
 
         return parent::getEvents($params);
+    }
+
+    /**
+     * @return array
+     */
+    protected function getValidFilters()
+    {
+        $valid_filters = parent::getValidFilters();
+        if (!$this->canQueryByEmail()) unset($valid_filters['speaker_email'], $valid_filters['created_by_email']);
+        return $valid_filters;
+    }
+
+    /**
+     * @return array
+     */
+    protected function getOrderRules(): array
+    {
+        $order_rules = parent::getOrderRules();
+        if (!$this->canQueryByEmail()) $order_rules = array_values(array_diff($order_rules, ['created_by_email']));
+        return $order_rules;
+    }
+
+    /**
+     * email is never public (policy/profile-data-handling.md Rule 4). A caller who may not see it
+     * can not filter or sort by it either, because that confirms an address the response hides:
+     * every public route request, and a service token without the email scope.
+     * @return bool
+     */
+    private function canQueryByEmail(): bool
+    {
+        return SpeakerEmailAccess::canQueryByEmail($this->resource_server_context);
     }
 
     /**

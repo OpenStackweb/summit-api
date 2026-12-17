@@ -101,6 +101,14 @@ final class OAuth2SpeakerEmailForServiceAccountApiTest extends ProtectedApiTestC
             'published events: filter by speaker email' => ['events/published', ['filter' => ['speaker_email==someone@example.com']]],
             'published events: filter by creator email' => ['events/published', ['filter' => ['created_by_email==someone@example.com']]],
             'published events: order by creator email' => ['events/published', ['order' => '+created_by_email']],
+            'presentations: filter by speaker email' => ['presentations', ['filter' => ['speaker_email==someone@example.com']]],
+            'presentations: filter by creator email' => ['presentations', ['filter' => ['created_by_email==someone@example.com']]],
+            'presentations: order by creator email' => ['presentations', ['order' => '+created_by_email']],
+            'voteable presentations: filter by speaker email' => ['presentations/voteable', ['filter' => ['speaker_email==someone@example.com']]],
+            'voteable presentations: filter by creator email' => ['presentations/voteable', ['filter' => ['created_by_email==someone@example.com']]],
+            'voteable presentations: order by creator email' => ['presentations/voteable', ['order' => '+created_by_email']],
+            'unpublished events: filter by speaker email' => ['events/unpublished', ['filter' => ['speaker_email==someone@example.com']]],
+            'unpublished events: filter by creator email' => ['events/unpublished', ['filter' => ['created_by_email==someone@example.com']]],
         ];
     }
 
@@ -130,6 +138,14 @@ final class OAuth2SpeakerEmailForServiceAccountApiTest extends ProtectedApiTestC
         $this->assertEquals(self::$defaultSpeaker->getId(), $speakers[0]->id);
 
         $response = $this->call('GET', $this->summitUri('events/published'), [
+            'filter' => ['speaker_email==' . $email, 'created_by_email==' . $email],
+            'order' => '+created_by_email',
+        ], [], [], $this->getAuthHeaders());
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals(1, json_decode($response->getContent())->total);
+
+        $response = $this->call('GET', $this->summitUri('presentations'), [
             'filter' => ['speaker_email==' . $email, 'created_by_email==' . $email],
             'order' => '+created_by_email',
         ], [], [], $this->getAuthHeaders());

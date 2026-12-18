@@ -12919,6 +12919,9 @@
                     "404": {
                         "description": "not found"
                     },
+                    "412": {
+                        "description": "Validation Error: sponsors still hold a summit tier of this type"
+                    },
                     "500": {
                         "description": "Server Error"
                     }
@@ -28478,7 +28481,7 @@
                     {
                         "name": "order",
                         "in": "query",
-                        "description": "Order by: title, start_date, end_date, id, created, track_id",
+                        "description": "Order by: title, start_date, end_date, id, created, track_id, occupancy, track, location",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -28596,7 +28599,7 @@
                     {
                         "name": "order",
                         "in": "query",
-                        "description": "Order by: title, start_date, end_date, id, created, track_id",
+                        "description": "Order by: title, start_date, end_date, id, created, track_id, occupancy, track, location",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -28705,7 +28708,7 @@
                     {
                         "name": "order",
                         "in": "query",
-                        "description": "Order by: title, start_date, end_date, id, created, track_id",
+                        "description": "Order by: title, start_date, end_date, id, created, track_id, occupancy, track, location",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -36742,6 +36745,9 @@
                     },
                     "404": {
                         "description": "Summit or order not found"
+                    },
+                    "412": {
+                        "description": "Validation Error (order already paid, or payment configuration not set)"
                     }
                 },
                 "security": [
@@ -45955,6 +45961,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -46031,6 +46038,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -46293,6 +46301,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -58676,6 +58685,9 @@
                     "404": {
                         "description": "Not Found"
                     },
+                    "412": {
+                        "description": "Validation Error: sponsors still hold this tier"
+                    },
                     "500": {
                         "description": "Server Error"
                     }
@@ -62248,7 +62260,7 @@
                     "Tickets"
                 ],
                 "summary": "Import ticket data from CSV",
-                "description": "Imports ticket data from a CSV file. Supported columns: id, number, attendee_email, attendee_first_name, attendee_last_name, attendee_tags, attendee_company, attendee_company_id, ticket_type_name, ticket_type_id, promo_code_id, promo_code, ticket_promo_code, badge_type_id, badge_type_name, one column per badge feature name (1/0) and one extra_question:{question name} column per order extra question (Ticket/Both usage; for list type questions use the value name/label, \"|\" separated for multi value).",
+                "description": "Imports ticket data from a CSV file. Supported columns: id, number, attendee_email, attendee_first_name, attendee_last_name, attendee_tags, attendee_company, attendee_company_id, ticket_type_name, ticket_type_id, promo_code_id, promo_code, ticket_promo_code, badge_type_id, badge_type_name, one badge_feature:{feature name} column per badge feature (1/0; bare feature name accepted for legacy CSVs) and one extra_question:{question name} column per order extra question (Ticket/Both usage; question label accepted too; for list type questions use the value name/label, \"|\" separated for multi value).",
                 "operationId": "importTicketData",
                 "parameters": [
                     {
@@ -62379,7 +62391,7 @@
                     "Tickets"
                 ],
                 "summary": "Get ticket import template",
-                "description": "Returns a CSV template for importing ticket data. Includes one column per summit badge feature name plus one extra_question:{question name} column per summit order extra question (Ticket/Both usage).",
+                "description": "Returns a CSV template for importing ticket data. Includes one badge_feature:{feature name} column per summit badge feature plus one extra_question:{question name} column per summit order extra question (Ticket/Both usage).",
                 "operationId": "getTicketImportTemplate",
                 "parameters": [
                     {
@@ -77881,12 +77893,14 @@
                         "type": "integer"
                     },
                     "start_date": {
-                        "description": "Start date (Unix timestamp)",
-                        "type": "integer"
+                        "description": "Start date (Unix timestamp); set to null together with end_date on an unpublished event to clear schedule dates (summit admins only)",
+                        "type": "integer",
+                        "nullable": true
                     },
                     "end_date": {
-                        "description": "End date (Unix timestamp)",
-                        "type": "integer"
+                        "description": "End date (Unix timestamp); set to null together with start_date on an unpublished event to clear schedule dates (summit admins only)",
+                        "type": "integer",
+                        "nullable": true
                     },
                     "duration": {
                         "description": "Duration in seconds",
@@ -78015,12 +78029,14 @@
                                     "type": "integer"
                                 },
                                 "start_date": {
-                                    "description": "Start date (Unix timestamp)",
-                                    "type": "integer"
+                                    "description": "Start date (Unix timestamp); set to null with end_date on an unpublished event to clear schedule dates",
+                                    "type": "integer",
+                                    "nullable": true
                                 },
                                 "end_date": {
-                                    "description": "End date (Unix timestamp)",
-                                    "type": "integer"
+                                    "description": "End date (Unix timestamp); set to null with start_date on an unpublished event to clear schedule dates",
+                                    "type": "integer",
+                                    "nullable": true
                                 }
                             },
                             "type": "object"

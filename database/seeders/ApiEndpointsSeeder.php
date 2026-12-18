@@ -3486,6 +3486,21 @@ class ApiEndpointsSeeder extends Seeder
                 ]
             ],
             [
+                'name' => 'get-summits-all-attendees',
+                'route' => '/api/v1/summits/all/attendees',
+                'http_method' => 'GET',
+                'scopes' => [
+                    SummitScopes::ReadSummitData,
+                    SummitScopes::ReadAllSummitData
+                ],
+                'authz_groups' => [
+                    IGroup::SuperAdmins,
+                    IGroup::Administrators,
+                    IGroup::SummitAdministrators,
+                    IGroup::SummitRegistrationAdmins,
+                ]
+            ],
+            [
                 'name' => 'get-attendees-csv',
                 'route' => '/api/v1/summits/{id}/attendees/csv',
                 'http_method' => 'GET',

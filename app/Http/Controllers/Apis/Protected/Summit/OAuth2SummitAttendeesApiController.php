@@ -47,6 +47,8 @@ use ModelSerializers\SerializerRegistry;
 use services\model\ISummitService;
 use utils\Filter;
 use utils\FilterElement;
+use utils\Order;
+use utils\OrderElement;
 use Illuminate\Support\Facades\Validator;
 use services\model\IAttendeeEmailFilterFields;
 use utils\FilterParser;
@@ -103,6 +105,44 @@ final class OAuth2SummitAttendeesApiController extends OAuth2ProtectedController
 
 
     use ParametrizedGetAll;
+
+    /**
+     * Filters of the cross-summit list that narrow it through an index on their own; a request must carry one.
+     */
+    private const AllSummitsSelectiveFilters = ['id', 'member_id', 'email', 'summit_id'];
+
+    /**
+     * The per-summit list filters minus the ones that only make sense inside one summit (summit-owned type ids, votes).
+     */
+    private const AllSummitsFilterRules = [
+        'id' => ['=='],
+        'not_id' => ['=='],
+        'summit_id' => ['=='],
+        'member_id' => ['=='],
+        'email' => ['=@', '=='],
+        'first_name' => ['=@', '=='],
+        'last_name' => ['=@', '=='],
+        'full_name' => ['=@', '=='],
+        'company' => ['=@', '=='],
+        'has_company' => ['=='],
+        'external_order_id' => ['=@', '=='],
+        'external_attendee_id' => ['=@', '=='],
+        'ticket_type' => ['=@', '==', '@@'],
+        'badge_type' => ['=@', '==', '@@'],
+        'features' => ['=@', '==', '@@'],
+        'access_levels' => ['=@', '==', '@@'],
+        'status' => ['=@', '=='],
+        'has_member' => ['=='],
+        'has_tickets' => ['=='],
+        'has_virtual_checkin' => ['=='],
+        'has_checkin' => ['=='],
+        'tickets_count' => ['==', '>=', '<=', '>', '<'],
+        'summit_hall_checked_in_date' => ['==', '>=', '<=', '>', '<', '[]'],
+        'tags' => ['=@', '==', '@@'],
+        'notes' => ['=@', '@@'],
+        'has_notes' => ['=='],
+        'has_manager' => ['=='],
+    ];
 
     /**
      * OAuth2SummitAttendeesApiController constructor.
@@ -710,6 +750,180 @@ final class OAuth2SummitAttendeesApiController extends OAuth2ProtectedController
             null,
             null,
             $params
+        );
+    }
+
+    /**
+     * Selective filters ANDed at the top level, as field => values (an OR group or an or() main operator narrows nothing).
+     * @param Filter $filter
+     * @return array
+     * @throws \utils\FilterParserException
+     */
+    private static function getSelectiveConditions(Filter $filter): array
+    {
+        $res = [];
+        $expressions = $filter->getOriginalExp() ?? [];
+        if (!is_array($expressions)) $expressions = [$expressions];
+
+        foreach ($expressions as $exp) {
+            // an or() main operator (as FilterParser::parse reads it) widens whatever the others narrowed
+            $main_op_matches = null;
+            if (preg_match('/(and|or)\((.*)\)/i', $exp, $main_op_matches) && strtoupper($main_op_matches[1]) === Filter::MainOperatorOr)
+                return [];
+
+            $condition = FilterParser::parse($exp, self::AllSummitsFilterRules);
+            $fields = array_keys($condition->getFiltersKeyValues());
+            // an OR group mixing fields narrows nothing on its own
+            if (count($fields) !== 1 || !in_array($fields[0], self::AllSummitsSelectiveFilters)) continue;
+
+            $field = $fields[0];
+            foreach ($condition->getFlatFilter($field) as $element) {
+                if ($element->getOperator() !== '=') continue 2;
+            }
+            $res[$field] = array_merge($res[$field] ?? [], $condition->getValue($field));
+        }
+        return $res;
+    }
+
+    #[OA\Get(
+        path: '/api/v1/summits/all/attendees',
+        operationId: 'getAllSummitsAttendees',
+        summary: 'Get the attendees of every summit',
+        description: 'Returns a paginated list of attendees across summits. The filter must AND, outside any OR group, at least one of member_id==, email==, summit_id== or id==, otherwise 412. Summit Administrators and Summit Registration Admins only get the summits they are allowed on. required-groups ' . IGroup::SuperAdmins . ', ' . IGroup::Administrators . ', ' . IGroup::SummitAdministrators . ', ' . IGroup::SummitRegistrationAdmins,
+        tags: ['Summit Attendees'],
+        x: [
+            'required-groups' => [
+                IGroup::SuperAdmins,
+                IGroup::Administrators,
+                IGroup::SummitAdministrators,
+                IGroup::SummitRegistrationAdmins,
+            ]
+        ],
+        security: [
+            [
+                'summit_attendees_oauth2' => [
+                    SummitScopes::ReadSummitData,
+                    SummitScopes::ReadAllSummitData,
+                ]
+            ]
+        ],
+        parameters: [
+            new OA\Parameter(name: 'page', in: 'query', required: false, description: 'Page number', schema: new OA\Schema(type: 'integer', default: 1)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, description: 'Items per page', schema: new OA\Schema(type: 'integer', default: 10, maximum: 100)),
+            new OA\Parameter(name: 'filter', in: 'query', required: true, description: 'Requires one of member_id==, email==, summit_id== (summit_id==1||2 for several) or id==. Also: not_id, first_name, last_name, full_name, company, has_company, external_order_id, external_attendee_id, ticket_type, badge_type, features, access_levels, status, has_member, has_tickets, has_virtual_checkin, has_checkin, tickets_count, summit_hall_checked_in_date, tags, notes, has_notes, has_manager', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'order', in: 'query', required: false, description: 'Order by id (default), summit_id, first_name, last_name, full_name, email, company, external_order_id, member_id, status, summit_hall_checked_in_date, tickets_count, has_notes', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'expand', in: 'query', required: false, description: 'Expand relationships (summit, member, tickets, tickets.badge, tickets.ticket_type, ...)', schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(
+                response: Response::HTTP_OK,
+                description: 'Successful operation',
+                content: new OA\JsonContent(ref: '#/components/schemas/PaginatedSummitAttendeesResponse')
+            ),
+            new OA\Response(response: Response::HTTP_BAD_REQUEST, description: 'Bad request'),
+            new OA\Response(response: Response::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
+            new OA\Response(response: Response::HTTP_FORBIDDEN, description: 'Forbidden'),
+            new OA\Response(response: Response::HTTP_PRECONDITION_FAILED, description: 'Missing selective filter or validation error'),
+        ]
+    )]
+    /**
+     * @return mixed
+     */
+    public function getAllSummitsAttendees()
+    {
+        $current_member = $this->resource_server_context->getCurrentUser();
+        // null: no restriction (admins, service clients, as on the per-summit list)
+        $allowed_summit_ids = null;
+
+        if (!is_null($current_member) && !$current_member->isAdmin()) {
+            // the endpoint's authz groups already keep out everyone but summit and registration admins
+            if (!$current_member->hasAllowedSummits())
+                return $this->error403(['message' => sprintf("Member %s has not permission for any Summit", $current_member->getId())]);
+            $allowed_summit_ids = $current_member->getAllAllowedSummitsIds();
+        }
+
+        return $this->_getAll(
+            function () {
+                return self::AllSummitsFilterRules;
+            },
+            function () {
+                return [
+                    'id' => 'sometimes|integer',
+                    'not_id' => 'sometimes|integer',
+                    'summit_id' => 'sometimes|integer',
+                    'member_id' => 'sometimes|integer',
+                    'email' => 'sometimes|string',
+                    'first_name' => 'sometimes|string',
+                    'last_name' => 'sometimes|string',
+                    'full_name' => 'sometimes|string',
+                    'company' => 'sometimes|string',
+                    'has_company' => ['sometimes', new Boolean()],
+                    'external_order_id' => 'sometimes|string',
+                    'external_attendee_id' => 'sometimes|string',
+                    'ticket_type' => 'sometimes|string',
+                    'badge_type' => 'sometimes|string',
+                    'features' => 'sometimes|string',
+                    'access_levels' => 'sometimes|string',
+                    'status' => 'sometimes|string',
+                    'has_member' => 'sometimes|required|string|in:true,false',
+                    'has_tickets' => 'sometimes|required|string|in:true,false',
+                    'has_virtual_checkin' => 'sometimes|required|string|in:true,false',
+                    'has_checkin' => 'sometimes|required|string|in:true,false',
+                    'tickets_count' => 'sometimes|integer',
+                    'summit_hall_checked_in_date' => 'sometimes|date_format:U|epoch_seconds',
+                    'tags' => 'sometimes|string',
+                    'notes' => 'sometimes|string',
+                    'has_notes' => ['sometimes', new Boolean()],
+                    'has_manager' => ['sometimes', new Boolean()],
+                ];
+            },
+            function () {
+                return [
+                    'id',
+                    'summit_id',
+                    'first_name',
+                    'last_name',
+                    'full_name',
+                    'email',
+                    'company',
+                    'external_order_id',
+                    'member_id',
+                    'status',
+                    'summit_hall_checked_in_date',
+                    'tickets_count',
+                    'has_notes',
+                ];
+            },
+            function ($filter) use ($allowed_summit_ids) {
+                if (!$filter instanceof Filter) return $filter;
+
+                // every other filter is a LIKE or a join over the whole SummitAttendee table once it spans all summits
+                $selective = self::getSelectiveConditions($filter);
+                if (!count($selective))
+                    throw new ValidationException(sprintf(
+                        "The filter must include one of %s with the == operator, outside any OR group.",
+                        implode(', ', self::AllSummitsSelectiveFilters)
+                    ));
+
+                if (isset($selective['email'])) {
+                    // the email condition stays as is, this only gives the query an indexed path
+                    $ids = $this->repository->getIdsByAttendeeOrMemberEmails($selective['email']);
+                    $filter->addFilterCondition(FilterElement::makeEqual('id', count($ids) ? $ids : [0]));
+                }
+
+                if (!is_null($allowed_summit_ids)) {
+                    $filter->addFilterCondition(FilterElement::makeEqual('summit_id', $allowed_summit_ids, 'OR'));
+                }
+                return $filter;
+            },
+            function () {
+                return SerializerRegistry::SerializerType_Private;
+            },
+            function () {
+                return new Order([
+                    OrderElement::buildAscFor('id'),
+                ]);
+            }
         );
     }
 

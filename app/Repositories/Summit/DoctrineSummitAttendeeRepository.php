@@ -14,6 +14,7 @@
 
 use utils\DoctrineInFilterMapping;
 use utils\DoctrineNotInFilterMapping;
+use utils\PunnyCodeHelper;
 use Doctrine\ORM\QueryBuilder;
 use Illuminate\Support\Facades\Log;
 use models\main\Member;
@@ -283,6 +284,7 @@ SQL,
             'external_order_id' => 't.external_order_id',
             'company'           => 'COALESCE(e.company_name, a_c.name)',
             'member_id'         => 'm.id',
+            'summit_id'         => 's.id',
             'status'            => 'e.status',
             'email'             => <<<SQL
 COALESCE(LOWER(m.email), LOWER(e.email))
@@ -592,5 +594,37 @@ SQL;
 
         return $answersByOwner;
 
+    }
+
+    /**
+     * One indexed branch per email column: the list's "m.email = x OR e.email = x" spans two tables and full scans.
+     * @param string[] $emails
+     * @return int[]
+     * @throws \Doctrine\DBAL\Exception
+     */
+    public function getIdsByAttendeeOrMemberEmails(array $emails): array
+    {
+        $emails = array_values(array_unique(array_filter(array_map(function ($email) {
+            return PunnyCodeHelper::encodeEmail((string)$email);
+        }, $emails))));
+
+        if (!count($emails)) return [];
+
+        $sql = <<<SQL
+SELECT SummitAttendee.ID FROM SummitAttendee WHERE SummitAttendee.Email IN (:emails)
+UNION
+SELECT SummitAttendee.ID FROM SummitAttendee
+INNER JOIN Member ON Member.ID = SummitAttendee.MemberID
+WHERE Member.Email IN (:emails)
+SQL;
+
+        $stmt = $this->getEntityManager()->getConnection()->executeQuery
+        (
+            $sql,
+            ['emails' => $emails],
+            ['emails' => \Doctrine\DBAL\ArrayParameterType::STRING]
+        );
+
+        return array_map('intval', $stmt->fetchFirstColumn());
     }
 }

@@ -1034,6 +1034,10 @@ class OAuth2AttendeesApiTest extends ProtectedApiTestCase
         $this->getAllSummitsAttendees(['filter' => 'email=@gmail.com']);
         $this->assertResponseStatus(412);
 
+        // an or() main operator widens what the selective filter narrowed
+        $this->getAllSummitsAttendees(['filter' => ['member_id==' . self::$member->getId(), 'or(first_name=@Sebas)']]);
+        $this->assertResponseStatus(412);
+
         // selective filter ANDed with a text search
         $this->getAllSummitsAttendees(['filter' => ['member_id==' . self::$member->getId(), 'first_name=@Sebas']]);
         $this->assertResponseStatus(200);

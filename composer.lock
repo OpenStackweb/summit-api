@@ -2203,16 +2203,16 @@
         },
         {
             "name": "fntechgit/base-api-utils-lv",
-            "version": "v1.0.0-beta.3",
+            "version": "v1.0.0-beta.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/fntechgit/base-api-utils-lv.git",
-                "reference": "3b850e77a29b3f44aad009795cd8993a5a4c05b5"
+                "reference": "33847cda6427dadda0f16a455f6771c86e01560a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/3b850e77a29b3f44aad009795cd8993a5a4c05b5",
-                "reference": "3b850e77a29b3f44aad009795cd8993a5a4c05b5",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/33847cda6427dadda0f16a455f6771c86e01560a",
+                "reference": "33847cda6427dadda0f16a455f6771c86e01560a",
                 "shasum": ""
             },
             "require": {
@@ -2246,9 +2246,9 @@
             "description": "Shared API utilities (filters, ordering, pagination, model serializers, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
             "support": {
                 "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
-                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.3"
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.4"
             },
-            "time": "2026-12-09T16:05:57+00:00"
+            "time": "2026-12-18T03:24:13+00:00"
         },
         {
             "name": "fruitcake/php-cors",

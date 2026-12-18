@@ -17,6 +17,7 @@ use Doctrine\DBAL\Logging\SQLLogger;
 use Illuminate\Support\Facades\App;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\summit\ISummitAttendeeRepository;
+use models\summit\SummitAttendee;
 use models\utils\SilverstripeBaseModel;
 use utils\Filter;
 use utils\FilterElement;
@@ -111,5 +112,29 @@ final class DoctrineSummitAttendeeRepositoryTest extends TestCase
                 implode(" | ", $select_queries)
             )
         );
+    }
+
+    public function testGetIdsByAttendeeOrMemberEmailsMatchesTheAttendeeEmailOrItsMemberEmail(): void
+    {
+        $repository = App::make(ISummitAttendeeRepository::class);
+
+        // linked to the member under another address: found only through its member's email
+        $attendee = new SummitAttendee();
+        $attendee->setMember(self::$member);
+        $attendee->setEmail('another.address@test.com');
+        $attendee->setFirstName(self::$member->getFirstName());
+        $attendee->setSurname(self::$member->getLastName());
+        self::$summit2->addAttendee($attendee);
+        self::$em->persist(self::$summit2);
+        self::$em->flush();
+
+        $ids = $repository->getIdsByAttendeeOrMemberEmails([self::$member->getEmail()]);
+        $this->assertContains(self::$summit->getAttendeeByMember(self::$member)->getId(), $ids);
+        $this->assertContains($attendee->getId(), $ids);
+
+        $memberless = self::$summit->getAttendeeByEmailAndMemberNotSet('memberless@test.com');
+        $this->assertEquals([$memberless->getId()], $repository->getIdsByAttendeeOrMemberEmails(['memberless@test.com']));
+
+        $this->assertEquals([], $repository->getIdsByAttendeeOrMemberEmails(['', 'nobody@test.com']));
     }
 }

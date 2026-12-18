@@ -103,4 +103,11 @@ interface ISummitAttendeeRepository extends IBaseRepository
      * @return array
      */
     public function getExtraQuestionAnswersByOwners(array $owners, array $questions):array;
+
+    /**
+     * Ids of the attendees, across every summit, whose own email or whose member's email is one of $emails.
+     * @param string[] $emails
+     * @return int[]
+     */
+    public function getIdsByAttendeeOrMemberEmails(array $emails): array;
 }

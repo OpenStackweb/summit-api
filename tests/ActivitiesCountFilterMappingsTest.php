@@ -12,8 +12,6 @@
  * limitations under the License.
  **/
 
-use App\Http\Utils\Filters\SQL\SQLRawFilterMapping;
-use App\Http\Utils\Filters\SQL\SQLSwitchFilterMapping;
 use App\Repositories\Summit\DoctrineMemberRepository;
 use App\Repositories\Summit\DoctrineSpeakerRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -23,133 +21,13 @@ use utils\FilterElement;
 /**
  * Class ActivitiesCountFilterMappingsTest
  *
- * Unit tests for the phase-2 filter mappings of the speakers/submitters activities count
- * and for the two raw SQL filter mappings they are built from. Nothing here touches the
+ * Unit tests for the phase-2 filter mappings of the speakers/submitters activities count.
+ * The raw SQL mappings they are built from (SQLRawFilterMapping, SQLSwitchFilterMapping)
+ * come from fntechgit/base-api-utils-lv and are tested there. Nothing here touches the
  * database; the application is booted only because Filter::toRawSQL logs through a facade.
  */
 class ActivitiesCountFilterMappingsTest extends TestCase
 {
-    // -----------------------------------------------------------------
-    // SQLRawFilterMapping
-    // -----------------------------------------------------------------
-
-    public function testRawMappingBindsTheValueAndRendersTheOperator(): void
-    {
-        $mapping = new SQLRawFilterMapping('E.CategoryID :operator :value');
-
-        $sql = $mapping->toRawSQL(FilterElement::makeEqual('presentations_track_id', '5'));
-
-        $this->assertEquals('E.CategoryID = :param_1', $sql);
-        $this->assertEquals(['param_1' => '5'], $mapping->getBindings());
-        // the value must never be interpolated into the statement
-        $this->assertStringNotContainsString('= 5', $sql);
-    }
-
-    public function testRawMappingContinuesTheCallersParameterNumbering(): void
-    {
-        $mapping = new SQLRawFilterMapping('E.TypeID :operator :value');
-
-        $sql = $mapping->toRawSQL(
-            FilterElement::makeEqual('presentations_type_id', '7'),
-            ['param_1' => 'already taken', 'param_2' => 'also taken']
-        );
-
-        $this->assertEquals('E.TypeID = :param_3', $sql);
-        $this->assertEquals(['param_3' => '7'], $mapping->getBindings());
-    }
-
-    public function testRawMappingRendersEachValueOfAMultiValueElement(): void
-    {
-        $mapping = new SQLRawFilterMapping('E.CategoryID :operator :value');
-
-        $sql = $mapping->toRawSQL(
-            FilterElement::makeEqual('presentations_track_id', ['5', '6'], 'OR')
-        );
-
-        $this->assertEquals('( E.CategoryID = :param_1 OR E.CategoryID = :param_2 )', $sql);
-        $this->assertEquals(['param_1' => '5', 'param_2' => '6'], $mapping->getBindings());
-    }
-
-    public function testRawMappingHonoursTheAndSameFieldOperator(): void
-    {
-        $mapping = new SQLRawFilterMapping('X :operator :value');
-
-        $sql = $mapping->toRawSQL(
-            FilterElement::makeEqual('has_media_upload_with_type', ['1', '2'], 'AND')
-        );
-
-        $this->assertStringContainsString(' AND ', $sql);
-        $this->assertStringNotContainsString(' OR ', $sql);
-    }
-
-    public function testRawMappingResetsItsBindingsBetweenUses(): void
-    {
-        $mapping = new SQLRawFilterMapping('E.CategoryID :operator :value');
-
-        $mapping->toRawSQL(FilterElement::makeEqual('presentations_track_id', '5'));
-        $mapping->toRawSQL(FilterElement::makeEqual('presentations_track_id', '9'), ['param_1' => '5']);
-
-        $this->assertEquals(['param_2' => '9'], $mapping->getBindings());
-    }
-
-    public function testRawMappingLowersBothSidesOfATextCondition(): void
-    {
-        $mapping = new SQLRawFilterMapping('LOWER(E.Title) :operator LOWER(:value)');
-
-        $sql = $mapping->toRawSQL(FilterElement::makeLike('presentations_title', 'keynote'));
-
-        $this->assertEquals('LOWER(E.Title) like LOWER(:param_1)', $sql);
-        // makeLike wraps the value in wildcards
-        $this->assertEquals(['param_1' => '%keynote%'], $mapping->getBindings());
-    }
-
-    // -----------------------------------------------------------------
-    // SQLSwitchFilterMapping
-    // -----------------------------------------------------------------
-
-    public function testSwitchMappingPicksTheConditionOfTheValue(): void
-    {
-        $mapping = new SQLSwitchFilterMapping([
-            'true' => 'E.Published = 1',
-            'false' => SQLSwitchFilterMapping::NoRestriction,
-        ]);
-
-        $this->assertEquals(
-            '( E.Published = 1 )',
-            $mapping->toRawSQL(FilterElement::makeEqual('has_published_presentations', 'true'))
-        );
-        $this->assertEquals(
-            '( 1 = 1 )',
-            $mapping->toRawSQL(FilterElement::makeEqual('has_published_presentations', 'false'))
-        );
-        $this->assertEmpty($mapping->getBindings());
-    }
-
-    public function testSwitchMappingOrsEveryValueOfAMultiValueElement(): void
-    {
-        $mapping = new SQLSwitchFilterMapping([
-            'true' => 'E.Published = 1',
-            'false' => SQLSwitchFilterMapping::NoRestriction,
-        ]);
-
-        // true OR no-restriction evaluates to no restriction, as in the Doctrine mapping
-        $sql = $mapping->toRawSQL(
-            FilterElement::makeEqual('has_published_presentations', ['true', 'false'], 'OR')
-        );
-
-        $this->assertEquals('( E.Published = 1 ) OR ( 1 = 1 )', $sql);
-    }
-
-    public function testSwitchMappingYieldsNothingForAnUnknownValue(): void
-    {
-        $mapping = new SQLSwitchFilterMapping(['true' => 'E.Published = 1']);
-
-        $this->assertEquals(
-            '',
-            $mapping->toRawSQL(FilterElement::makeEqual('has_published_presentations', 'maybe'))
-        );
-    }
-
     // -----------------------------------------------------------------
     // Filter::toRawSQL over the activities count mappings
     // -----------------------------------------------------------------

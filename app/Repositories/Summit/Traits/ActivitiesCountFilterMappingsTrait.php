@@ -12,6 +12,7 @@
  * limitations under the License.
  **/
 
+use models\summit\Presentation;
 use models\summit\SummitSelectedPresentation;
 use models\summit\SummitSelectedPresentationList;
 use utils\Filter;
@@ -53,11 +54,12 @@ use utils\SQLSwitchFilterMapping;
 trait ActivitiesCountFilterMappingsTrait
 {
     /**
-     * The three selection-status filters share a single presentation-level check
+     * The four selection-status filters share a single presentation-level check
      * (has_published_presentations does not, its published check is compatible with
      * being AND'd with any of them).
      */
     private const SELECTION_STATUS_FILTERS = [
+        'has_pending_presentations',
         'has_accepted_presentations',
         'has_alternate_presentations',
         'has_rejected_presentations',
@@ -71,7 +73,7 @@ trait ActivitiesCountFilterMappingsTrait
      * `Presentation P`, binds the summit as `:summit_id`, and appends the fragment to its
      * own WHERE. The fragment is empty when no presentation-level filter applies.
      *
-     * The three selection-status filters (SELECTION_STATUS_FILTERS) are handled apart from
+     * The four selection-status filters (SELECTION_STATUS_FILTERS) are handled apart from
      * the rest: phase 1 reads them per person ("has at least one accepted presentation"),
      * so a request combining two of them with AND (e.g. the "Accepted & Rejected" option in
      * summit-admin) asks for a person who has one presentation of each status, not for a
@@ -191,6 +193,29 @@ trait ActivitiesCountFilterMappingsTrait
             // that pass the remaining presentation-level filters, so all of them qualify.
             'has_published_presentations' => new SQLSwitchFilterMapping([
                 'true' => 'E.Published = 1',
+                'false' => SQLSwitchFilterMapping::NoRestriction,
+            ]),
+            'has_pending_presentations' => new SQLSwitchFilterMapping([
+                // pending = not published, not yet received (an unfinished submission or a
+                // finished one whose status is not Received) and absent from every
+                // Group/Session list, as in the phase-1 mapping. Unlike rejected, the
+                // phase-1 subquery does not look at the list Collection, so neither does this
+                'true' => sprintf(
+                    'E.Published = 0
+                     AND (P.Progress != %1$d OR P.Status IS NULL OR P.Status != \'%2$s\')
+                     AND NOT EXISTS (
+                         SELECT 1
+                         FROM SummitSelectedPresentation __sp
+                         INNER JOIN SummitSelectedPresentationList __spl ON __spl.ID = __sp.SummitSelectedPresentationListID
+                         WHERE __sp.PresentationID = E.ID
+                             AND __spl.ListType = \'%3$s\'
+                             AND __spl.ListClass = \'%4$s\'
+                     )',
+                    Presentation::PHASE_COMPLETE,
+                    Presentation::STATUS_RECEIVED,
+                    SummitSelectedPresentationList::Group,
+                    SummitSelectedPresentationList::Session
+                ),
                 'false' => SQLSwitchFilterMapping::NoRestriction,
             ]),
             'has_accepted_presentations' => new SQLSwitchFilterMapping([

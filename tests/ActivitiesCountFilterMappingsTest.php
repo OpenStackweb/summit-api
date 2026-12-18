@@ -147,6 +147,32 @@ class ActivitiesCountFilterMappingsTest extends TestCase
         $this->assertStringNotContainsString('SessionCount', $rejected);
     }
 
+    public function testPendingConditionCopiesThePhaseOneSemantics(): void
+    {
+        [$pending] = $this->activitiesCountSQL(
+            $this->filterOf(FilterElement::makeEqual('has_pending_presentations', 'true'))
+        );
+
+        $this->assertStringContainsString('E.Published = 0', $pending);
+        // not received: unfinished, or finished with a status other than Received
+        $this->assertStringContainsString(
+            "(P.Progress != 5 OR P.Status IS NULL OR P.Status != 'Received')",
+            $pending
+        );
+        // absent from every Group/Session list; unlike rejected the phase-1 subquery
+        // does not look at the list Collection, so this one must not either
+        $this->assertStringContainsString('AND NOT EXISTS', $pending);
+        $this->assertStringContainsString("__spl.ListType = 'Group'", $pending);
+        $this->assertStringContainsString("__spl.ListClass = 'Session'", $pending);
+        $this->assertStringNotContainsString('Collection', $pending);
+        $this->assertStringNotContainsString('SessionCount', $pending);
+
+        [$not_pending] = $this->activitiesCountSQL(
+            $this->filterOf(FilterElement::makeEqual('has_pending_presentations', 'false'))
+        );
+        $this->assertStringContainsString('1 = 1', $not_pending);
+    }
+
     public function testMediaUploadConditionJoinsTheParentMaterialTable(): void
     {
         [$sql] = $this->activitiesCountSQL(
@@ -212,7 +238,7 @@ class ActivitiesCountFilterMappingsTest extends TestCase
     #[DataProvider('repositoryProvider')]
     public function testBuildOrsTheTrueSelectionStatusFlagsAndKeepsFalseNeutral(string $repository_class): void
     {
-        // The three selection-status filters are read per person in phase 1 ("has at
+        // The selection-status filters are read per person in phase 1 ("has at
         // least one accepted presentation"), so AND-ing e.g. accepted==true and
         // rejected==true in phase 2 would demand a single row with both statuses at
         // once -- impossible. They must be OR'd among themselves instead, with the
@@ -232,6 +258,24 @@ class ActivitiesCountFilterMappingsTest extends TestCase
         // the alternate==false branch must not appear as a bare "1 = 1" clause of its own
         $this->assertStringNotContainsString('OR (1 = 1)', $extra_filters);
         $this->assertStringNotContainsString('(1 = 1) OR', $extra_filters);
+    }
+
+    #[DataProvider('repositoryProvider')]
+    public function testBuildOrsPendingWithTheOtherTrueSelectionStatusFlags(string $repository_class): void
+    {
+        // pending is a selection status too: "Pending & Accepted" in phase 1 asks for a
+        // person with one presentation of each, which no single row can be
+        [$extra_filters] = $this->buildFor(
+            $this->filterOf(
+                FilterElement::makeEqual('has_pending_presentations', 'true'),
+                FilterElement::makeEqual('has_accepted_presentations', 'true')
+            ),
+            $repository_class
+        );
+
+        $this->assertStringContainsString("P.Status != 'Received'", $extra_filters);
+        $this->assertStringContainsString('OR E.Published = 1', $extra_filters);
+        $this->assertStringContainsString(') OR (', $extra_filters, 'the true flags must be OR\'d together');
     }
 
     #[DataProvider('repositoryProvider')]

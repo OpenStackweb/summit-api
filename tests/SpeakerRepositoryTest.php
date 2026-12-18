@@ -1006,6 +1006,27 @@ class SpeakerRepositoryTest extends ProtectedApiTestCase
         $this->assertEquals(3, $count);
     }
 
+    public function testActivitiesCountKeepsAStatusBranchInsideItsOrGroup(): void
+    {
+        // "id==<speaker> ; (presentations_track_id==<secondaryTrack> , has_rejected_presentations==true)".
+        // The group qualifies a presentation through either branch: P2 by its track, P3
+        // because it is rejected (unpublished, in no selected list). P1 is neither. Pulling
+        // the rejected branch out of the group would make it mandatory and count only P3.
+        $speaker = $this->seedActivitiesCountScenario('ScenarioStatusInGroup');
+
+        $filter = FilterParser::parse(
+            [
+                'id==' . $speaker->getId(),
+                'presentations_track_id==' . self::$secondaryTrack->getId() . ',has_rejected_presentations==true',
+            ],
+            ['id' => ['=='], 'presentations_track_id' => ['=='], 'has_rejected_presentations' => ['==']]
+        );
+
+        $count = $this->repo()->getUniqueActivitiesCountBySummit(self::$summit, $filter);
+
+        $this->assertEquals(2, $count);
+    }
+
     public function testActivitiesCountForATermSearchCountsEveryPresentationOfTheMatchedSpeaker(): void
     {
         // buildTermFilter shape (summit-admin): one OR group of full_name, first_name,

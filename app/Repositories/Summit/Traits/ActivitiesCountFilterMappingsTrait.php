@@ -16,6 +16,7 @@ use models\summit\Presentation;
 use models\summit\SummitSelectedPresentation;
 use models\summit\SummitSelectedPresentationList;
 use utils\Filter;
+use utils\FilterElement;
 use utils\SQLRawFilterMapping;
 use utils\SQLSwitchFilterMapping;
 
@@ -74,14 +75,21 @@ trait ActivitiesCountFilterMappingsTrait
      * own WHERE. The fragment is empty when no presentation-level filter applies.
      *
      * The four selection-status filters (SELECTION_STATUS_FILTERS) are handled apart from
-     * the rest: phase 1 reads them per person ("has at least one accepted presentation"),
-     * so a request combining two of them with AND (e.g. the "Accepted & Rejected" option in
-     * summit-admin) asks for a person who has one presentation of each status, not for a
-     * single presentation that is both -- no row can satisfy that literally. The `== true`
-     * conditions among them are therefore OR'd together (the union of the matched
-     * statuses), while `== false` stays neutral exactly as it already is for every other
-     * filter, and the resulting group is AND'd with the rest of the presentation-level
-     * filters same as before.
+     * the rest when they stand alone: phase 1 reads them per person ("has at least one
+     * accepted presentation"), so a request combining two of them with AND (e.g. the
+     * "Accepted & Rejected" option in summit-admin) asks for a person who has one
+     * presentation of each status, not for a single presentation that is both -- no row
+     * can satisfy that literally. The standalone `== true` conditions among them are
+     * therefore OR'd together (the union of the matched statuses), while `== false` stays
+     * neutral exactly as it already is for every other filter, and the resulting group is
+     * AND'd with the rest of the presentation-level filters same as before.
+     *
+     * A status inside an OR group of the request ("title contains foo OR accepted") is not
+     * standalone: the group says which presentations qualify, so it is rendered whole,
+     * status branch included, with the rest of the filters. Pulling the status branch out
+     * of the group would make it mandatory and drop its sibling branches, undercounting.
+     * A group that also holds a field phase 2 has no mapping for is dropped in full, as
+     * for any other filter.
      *
      * @param Filter|null $filter
      * @param int $summit_id
@@ -94,22 +102,32 @@ trait ActivitiesCountFilterMappingsTrait
 
         if (!is_null($filter)) {
             $mappings = $this->getActivitiesCountFilterMappings();
-            $status_mappings = array_intersect_key($mappings, array_flip(self::SELECTION_STATUS_FILTERS));
-            $other_mappings = array_diff_key($mappings, $status_mappings);
 
-            $where = $filter->toRawSQL($other_mappings);
+            // Standalone status elements are set aside to be OR'd; everything else, OR
+            // groups holding a status included, goes through toRawSQL with every mapping.
+            $standalone_status = [];
+            $rest = new Filter();
+            [$elements, $ops] = $this->getFilterStructure($filter);
+            foreach ($elements as $idx => $element) {
+                if ($element instanceof FilterElement
+                    && in_array($element->getField(), self::SELECTION_STATUS_FILTERS, true)) {
+                    $standalone_status[] = $element;
+                    continue;
+                }
+                $rest->addFilterCondition($element, $ops[$idx] ?? Filter::MainOperatorAnd);
+            }
+
+            $where = $rest->toRawSQL($mappings);
             if (!empty($where)) {
                 $extra_filters .= ' AND (' . $where . ')';
-                $bindings = array_merge($bindings, $filter->getSQLBindings());
+                $bindings = array_merge($bindings, $rest->getSQLBindings());
             }
 
             $status_conditions = [];
-            foreach ($status_mappings as $field => $mapping) {
-                foreach ($filter->getFilter($field) as $element) {
-                    $condition = $mapping->toRawSQL($element);
-                    if ($condition === '' || $condition === '( ' . SQLSwitchFilterMapping::NoRestriction . ' )') continue;
-                    $status_conditions[] = $condition;
-                }
+            foreach ($standalone_status as $element) {
+                $condition = $mappings[$element->getField()]->toRawSQL($element);
+                if ($condition === '' || $condition === '( ' . SQLSwitchFilterMapping::NoRestriction . ' )') continue;
+                $status_conditions[] = $condition;
             }
             if (!empty($status_conditions)) {
                 $extra_filters .= ' AND (' . implode(' OR ', $status_conditions) . ')';
@@ -117,6 +135,26 @@ trait ActivitiesCountFilterMappingsTrait
         }
 
         return [$extra_filters, $bindings];
+    }
+
+    /**
+     * The conditions of a Filter as it was built: a FilterElement per top-level condition,
+     * an array of them for an OR group, and the operator that joins each to the previous.
+     *
+     * Filter::getFilter flattens OR groups, so it cannot tell a standalone element from a
+     * grouped one, and Filter exposes no accessor for its structure. Read it by reflection
+     * here, in one place, until the library offers one.
+     *
+     * @param Filter $filter
+     * @return array [array $elements, array $ops]
+     */
+    private function getFilterStructure(Filter $filter): array
+    {
+        $class = new \ReflectionClass(Filter::class);
+        return [
+            $class->getProperty('filters')->getValue($filter),
+            $class->getProperty('ops')->getValue($filter),
+        ];
     }
 
     /**

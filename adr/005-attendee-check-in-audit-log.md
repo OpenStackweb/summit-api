@@ -107,7 +107,8 @@ bypass the requirement.
 Log table on Edit Attendee modeled on the `badge-form.js` Print Excerpt (Action / Source / Actor /
 Reason / IP / Date, date filter, CSV export). Changing "Checked In?" from Yes to No opens a required
 "Why are you checking this user out?" prompt and blocks save until filled; the text is sent as
-`reason` on the PUT. Deploy order: API accepting `reason` first, then the UI that requires it.
+`reason` on the PUT. Deploy the API and the UI in the same window: the API alone rejects the check-out
+of the current UI (no `reason`, 412), and the UI alone gets a 404 from the log endpoint.
 
 ## Alternatives Considered
 
@@ -132,7 +133,9 @@ Reason / IP / Date, date filter, CSV export). Changing "Checked In?" from Yes to
   builds them by hand (some tests) must pass it.
 - No backfill: the table starts empty, so history begins at deploy.
 - Two migrations in two folders (model + config) must deploy together, with or before the application.
-- UI requiring `reason` before the API supports it would break check-out; deploy API first.
+- The API requires `reason` on check-out as soon as it is deployed, so the UI that sends it must ship in
+  the same window. The API ignores unknown fields, so the UI can go first; its log table then gets a
+  404 until the API is deployed.
 
 ## Testing
 

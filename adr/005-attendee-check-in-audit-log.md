@@ -37,8 +37,12 @@ backfill of historical check-ins, changes to the OTLP pipeline, and the reassign
 
 ### 1. New append-only entity `SummitAttendeeCheckInLog`
 
-Dedicated table, no update or delete paths, no purge, independent of OTLP retention. The existing
-boolean/date remain the current-state read model, unchanged.
+Dedicated table, no update or delete paths, no retention job, independent of OTLP retention. The
+existing boolean/date remain the current-state read model, unchanged.
+
+Records are kept as long as the attendee record exists. `AttendeeID` is `ON DELETE CASCADE`, like
+every other child table of `SummitAttendee`, so deleting the attendee, merging a duplicate attendee
+(`AttendeeService::updateAttendeesByMemberId`) or purging a deleted summit removes its records.
 
 | Column | Type | Notes |
 |---|---|---|

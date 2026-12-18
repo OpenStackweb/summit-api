@@ -16,7 +16,6 @@ use models\summit\Presentation;
 use models\summit\SummitSelectedPresentation;
 use models\summit\SummitSelectedPresentationList;
 use utils\Filter;
-use utils\FilterElement;
 use utils\SQLRawFilterMapping;
 use utils\SQLSwitchFilterMapping;
 
@@ -129,26 +128,6 @@ trait ActivitiesCountFilterMappingsTrait
         }
 
         return [$extra_filters, $bindings];
-    }
-
-    /**
-     * The conditions of a Filter as it was built: a FilterElement per top-level condition,
-     * an array of them for an OR group, and the operator that joins each to the previous.
-     *
-     * Filter::getFilter flattens OR groups, so it cannot tell a standalone element from a
-     * grouped one, and Filter exposes no accessor for its structure. Read it by reflection
-     * here, in one place, until the library offers one.
-     *
-     * @param Filter $filter
-     * @return array [array $elements, array $ops]
-     */
-    private function getFilterStructure(Filter $filter): array
-    {
-        $class = new \ReflectionClass(Filter::class);
-        return [
-            $class->getProperty('filters')->getValue($filter),
-            $class->getProperty('ops')->getValue($filter),
-        ];
     }
 
     /**

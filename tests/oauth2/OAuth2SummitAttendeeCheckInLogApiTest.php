@@ -21,6 +21,8 @@ use models\summit\SummitAccessLevelType;
 use models\summit\SummitAttendee;
 use models\summit\SummitAttendeeCheckInLog;
 use App\Services\Model\ISummitOrderService;
+use libs\utils\ITransactionService;
+use models\summit\SummitAttendeeBadge;
 
 /**
  * Check in / check out audit log (ADR-005): writers on the 3 call sites + read API.
@@ -67,6 +69,16 @@ class OAuth2SummitAttendeeCheckInLogApiTest extends ProtectedApiTestCase
     {
         $attendee->setSummitHallCheckedIn($value);
         self::$em->persist($attendee);
+        self::$em->flush();
+    }
+
+    private function makeBadgePrintable(SummitAttendeeBadge $badge): void
+    {
+        $in_person = new SummitAccessLevelType();
+        $in_person->setName(SummitAccessLevelType::IN_PERSON);
+        self::$summit->addBadgeAccessLevelType($in_person);
+        $badge->getType()->addAccessLevel($in_person);
+        $badge->getType()->addAllowedViewType(self::$default_badge_view_type);
         self::$em->flush();
     }
 
@@ -292,13 +304,7 @@ class OAuth2SummitAttendeeCheckInLogApiTest extends ProtectedApiTestCase
         $badge = $attendee->getFirstTicket()->getBadge();
         $ticket = $badge->getTicket();
 
-        // make the fixture badge printable
-        $in_person = new SummitAccessLevelType();
-        $in_person->setName(SummitAccessLevelType::IN_PERSON);
-        self::$summit->addBadgeAccessLevelType($in_person);
-        $badge->getType()->addAccessLevel($in_person);
-        $badge->getType()->addAllowedViewType(self::$default_badge_view_type);
-        self::$em->flush();
+        $this->makeBadgePrintable($badge);
 
         $service = App::make(ISummitOrderService::class);
 
@@ -377,5 +383,96 @@ class OAuth2SummitAttendeeCheckInLogApiTest extends ProtectedApiTestCase
             $this->getAuthHeaders()
         );
         $this->assertResponseStatus(404);
+    }
+
+    public function testAttendeeOfAnotherSummitReturns404(): void
+    {
+        $attendee = $this->getAttendee();
+
+        foreach (['getAllByAttendee', 'getAllByAttendeeCSV'] as $method) {
+            $this->action(
+                "GET",
+                "OAuth2SummitAttendeeCheckInLogApiController@" . $method,
+                ['id' => self::$summit2->getId(), 'attendee_id' => $attendee->getId()],
+                [],
+                [],
+                [],
+                $this->getAuthHeaders()
+            );
+            $this->assertResponseStatus(404);
+        }
+    }
+
+    public function testOrderingAndPagination(): void
+    {
+        $attendee = $this->getAttendee();
+        $this->setCheckedIn($attendee, false);
+
+        // 3 check ins and 3 check outs, alternated
+        for ($i = 1; $i <= 3; $i++) {
+            $this->updateAttendee($attendee, ['summit_hall_checked_in' => true]);
+            $this->assertResponseStatus(201);
+            $this->updateAttendee($attendee, ['summit_hall_checked_in' => false, 'reason' => 'check out ' . $i]);
+            $this->assertResponseStatus(201);
+        }
+
+        $in = SummitAttendeeCheckInLog::ActionCheckedIn;
+        $out = SummitAttendeeCheckInLog::ActionCheckedOut;
+
+        $asc = $this->getLogs($attendee->getId(), ['order' => '+id']);
+        $this->assertEquals(6, $asc->total);
+        $this->assertEquals([$in, $out, $in, $out, $in, $out], array_column($asc->data, 'action'));
+        $ids = array_column($asc->data, 'id');
+        $sorted = $ids;
+        sort($sorted);
+        $this->assertEquals($sorted, $ids);
+
+        $desc = $this->getLogs($attendee->getId(), ['order' => '-id']);
+        $this->assertEquals(array_reverse($ids), array_column($desc->data, 'id'));
+
+        $first = $this->getLogs($attendee->getId(), ['order' => '+id', 'page' => 1, 'per_page' => 5]);
+        $this->assertEquals(6, $first->total);
+        $this->assertEquals(5, $first->per_page);
+        $this->assertEquals(1, $first->current_page);
+        $this->assertEquals(2, $first->last_page);
+        $this->assertEquals(array_slice($ids, 0, 5), array_column($first->data, 'id'));
+
+        $second = $this->getLogs($attendee->getId(), ['order' => '+id', 'page' => 2, 'per_page' => 5]);
+        $this->assertEquals(2, $second->current_page);
+        $this->assertEquals(array_slice($ids, 5), array_column($second->data, 'id'));
+        $this->assertEquals('check out 3', $second->data[0]->reason);
+    }
+
+    public function testLogRollsBackWithTheTransaction(): void
+    {
+        $attendee = $this->getAttendee();
+        $this->setCheckedIn($attendee, false);
+        $badge = $attendee->getFirstTicket()->getBadge();
+        $ticket = $badge->getTicket();
+        $this->makeBadgePrintable($badge);
+
+        $service = App::make(ISummitOrderService::class);
+        $tx_service = App::make(ITransactionService::class);
+
+        try {
+            $tx_service->transaction(function () use ($service, $ticket) {
+                // checks in and logs inside the caller's transaction ...
+                $badge = $service->printAttendeeBadge(
+                    $this->freshSummit(), $ticket->getId(), self::$default_badge_view_type->getName(), $this->freshMember()
+                );
+                $this->assertTrue($badge->getTicket()->getOwner()->hasCheckedIn());
+                // ... which then fails
+                throw new \RuntimeException('forced rollback');
+            });
+            $this->fail('the transaction should have failed');
+        } catch (\RuntimeException $ex) {
+            $this->assertEquals('forced rollback', $ex->getMessage());
+        }
+
+        // neither the log record nor the check in survive
+        $this->assertEquals(0, $this->getLogs($attendee->getId())->total);
+        $attendee = $this->freshSummit()->getAttendeeById($attendee->getId());
+        $this->assertNotNull($attendee);
+        $this->assertFalse($attendee->hasCheckedIn());
     }
 }

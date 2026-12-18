@@ -14,6 +14,7 @@
 
 use App\Models\Foundation\Main\IGroup;
 use App\Models\ResourceServer\IAccessTokenService;
+use App\Models\ResourceServer\IApiEndpointRepository;
 use Illuminate\Support\Facades\App;
 
 /**
@@ -33,11 +34,11 @@ class OAuth2SummitAttendeeCheckInLogAuthzAllowedTest extends ProtectedApiTestCas
     protected function setUp(): void
     {
         // lever 1: persisted group, must precede parent::setUp()
-        $this->setCurrentGroup(IGroup::SummitRegistrationAdmins);
+        $this->setCurrentGroup($this->allowedGroup());
         parent::setUp();
 
         // lever 2: IdP groups carried by the token
-        self::$service = new AccessTokenServiceStub([['slug' => IGroup::SummitRegistrationAdmins]]);
+        self::$service = new AccessTokenServiceStub([['slug' => $this->allowedGroup()]]);
         App::singleton(IAccessTokenService::class, function () { return self::$service; });
         self::$service->setUserId(self::$member->getUserExternalId());
         self::$service->setUserExternalId(self::$member->getUserExternalId());
@@ -53,6 +54,12 @@ class OAuth2SummitAttendeeCheckInLogAuthzAllowedTest extends ProtectedApiTestCas
     {
         self::clearSummitTestData();
         parent::tearDown();
+    }
+
+    // the allowed, non admin group under test: overridden per group by the subclasses
+    protected function allowedGroup(): string
+    {
+        return IGroup::SummitRegistrationAdmins;
     }
 
     private function attendeeId(): int
@@ -93,5 +100,33 @@ class OAuth2SummitAttendeeCheckInLogAuthzAllowedTest extends ProtectedApiTestCas
             $this->getAuthHeaders()
         );
         $this->assertResponseStatus(200);
+    }
+
+    public function testEndpointsAllowExactlyTheGroupsOfTheADR(): void
+    {
+        $expected = [
+            IGroup::Administrators,
+            IGroup::SummitAdministrators,
+            IGroup::SummitRegistrationAdmins,
+            IGroup::SuperAdmins,
+        ];
+        sort($expected);
+
+        $repository = App::make(IApiEndpointRepository::class);
+        $routes = [
+            '/api/v1/summits/{id}/attendees/{attendee_id}/check-in-logs',
+            '/api/v1/summits/{id}/attendees/{attendee_id}/check-in-logs/csv',
+        ];
+
+        foreach ($routes as $route) {
+            $endpoint = $repository->getApiEndpointByUrlAndMethod($route, 'GET');
+            $this->assertNotNull($endpoint, $route);
+            $groups = [];
+            foreach ($endpoint->getAuthzGroups() as $group) {
+                $groups[] = $group->getSlug();
+            }
+            sort($groups);
+            $this->assertEquals($expected, $groups, $route);
+        }
     }
 }

@@ -279,6 +279,43 @@ class ActivitiesCountFilterMappingsTest extends TestCase
     }
 
     #[DataProvider('repositoryProvider')]
+    public function testBuildOrsPublishedWithThePendingAndRejectedFlags(string $repository_class): void
+    {
+        // summit-admin sends "Selection Status = Published" and "Pending Submissions = Yes"
+        // as two independent flags. Pending and rejected require E.Published = 0, so
+        // AND-ing them with E.Published = 1 would never match a row.
+        foreach (['has_pending_presentations', 'has_rejected_presentations'] as $status) {
+            [$extra_filters] = $this->buildFor(
+                $this->filterOf(
+                    FilterElement::makeEqual('has_published_presentations', 'true'),
+                    FilterElement::makeEqual($status, 'true')
+                ),
+                $repository_class
+            );
+
+            $this->assertStringContainsString('E.Published = 1', $extra_filters, $status);
+            $this->assertStringContainsString('E.Published = 0', $extra_filters, $status);
+            $this->assertStringContainsString(') OR (', $extra_filters, $status . ': the true flags must be OR\'d together');
+        }
+    }
+
+    #[DataProvider('repositoryProvider')]
+    public function testBuildStillAndsPublishedWithThePresentationLevelFilters(string $repository_class): void
+    {
+        [$extra_filters, $bindings] = $this->buildFor(
+            $this->filterOf(
+                FilterElement::makeEqual('has_published_presentations', 'true'),
+                FilterElement::makeEqual('presentations_track_id', '5')
+            ),
+            $repository_class
+        );
+
+        $this->assertStringContainsString('E.Published = 1', $extra_filters);
+        $this->assertStringContainsString('E.CategoryID = :param_1', $extra_filters);
+        $this->assertEquals('5', $bindings['param_1']);
+    }
+
+    #[DataProvider('repositoryProvider')]
     public function testBuildKeepsAStatusInsideItsOrGroupInsteadOfMakingItMandatory(string $repository_class): void
     {
         // "id==X ; (presentations_title=@foo , has_accepted_presentations==true)": the

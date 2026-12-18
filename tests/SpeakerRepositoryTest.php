@@ -948,6 +948,26 @@ class SpeakerRepositoryTest extends ProtectedApiTestCase
         ]));
     }
 
+    public function testActivitiesCountForPublishedAndPendingIsTheUnionOfTheStatuses(): void
+    {
+        // summit-admin "Published" + "Has Pending Submissions" are two independent
+        // dropdowns. Phase 1 matches a person with one published and one pending
+        // presentation; phase 2 must not demand both statuses of a single presentation.
+        $speaker = new PresentationSpeaker();
+        $speaker->setFirstName('ScenarioPublishedPending');
+        $speaker->setLastName('ActivitiesScenario');
+        self::$em->persist($speaker);
+
+        $this->seedPresentation($speaker, self::$defaultTrack,   'Published', true);
+        $this->seedPresentation($speaker, self::$secondaryTrack, 'Pending (unpublished, unlisted)', false);
+        self::$em->flush();
+
+        $this->assertEquals(2, $this->countActivitiesOf($speaker, [
+            'has_published_presentations' => 'true',
+            'has_pending_presentations'   => 'true',
+        ]));
+    }
+
     public function testActivitiesCountForOnlyAcceptedStatusDoesNotWidenPastTheTrueFlags(): void
     {
         // Guards the OR-ing of the status group from over-widening: the two == false

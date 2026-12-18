@@ -55,11 +55,13 @@ use utils\SQLSwitchFilterMapping;
 trait ActivitiesCountFilterMappingsTrait
 {
     /**
-     * The four selection-status filters share a single presentation-level check
-     * (has_published_presentations does not, its published check is compatible with
-     * being AND'd with any of them).
+     * The selection-status filters phase 1 reads per person ("has at least one ... "), so
+     * several of them can match one person through different presentations. Published
+     * belongs here too: pending and rejected require E.Published = 0, so AND-ing them with
+     * a published flag demands a row that is both -- no row can be.
      */
     private const SELECTION_STATUS_FILTERS = [
+        'has_published_presentations',
         'has_pending_presentations',
         'has_accepted_presentations',
         'has_alternate_presentations',
@@ -74,12 +76,12 @@ trait ActivitiesCountFilterMappingsTrait
      * `Presentation P`, binds the summit as `:summit_id`, and appends the fragment to its
      * own WHERE. The fragment is empty when no presentation-level filter applies.
      *
-     * The four selection-status filters (SELECTION_STATUS_FILTERS) are handled apart from
+     * The selection-status filters (SELECTION_STATUS_FILTERS) are handled apart from
      * the rest when they stand alone: phase 1 reads them per person ("has at least one
      * accepted presentation"), so a request combining two of them with AND (e.g. the
-     * "Accepted & Rejected" option in summit-admin) asks for a person who has one
-     * presentation of each status, not for a single presentation that is both -- no row
-     * can satisfy that literally. The standalone `== true` conditions among them are
+     * "Accepted & Rejected" option in summit-admin, or Published plus Pending Submissions)
+     * asks for a person who has one presentation of each status, not for a single
+     * presentation that is both -- no row can satisfy that literally. The standalone `== true` conditions among them are
      * therefore OR'd together (the union of the matched statuses), while `== false` stays
      * neutral exactly as it already is for every other filter, and the resulting group is
      * AND'd with the rest of the presentation-level filters same as before.

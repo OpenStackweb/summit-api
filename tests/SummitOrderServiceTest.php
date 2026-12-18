@@ -783,7 +783,7 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
     public function testReserveRejectedOnSecondPromoCodeReleasesFirstCodeUsage()
     {
         $this->openRegistrationPeriod();
-        $service = App::make(ISummitOrderService::class);
+        $service = $this->buildOrderServiceWithPassThroughGateway();
 
         $regular_code = new SummitRegistrationDiscountCode();
         $regular_code->setCode('TEST_DC_' . uniqid());
@@ -837,7 +837,7 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
     public function testReserveRejectedOnSecondPromoCodeLeavesSpeakersCodeRedeemable()
     {
         $this->openRegistrationPeriod();
-        $service = App::make(ISummitOrderService::class);
+        $service = $this->buildOrderServiceWithPassThroughGateway();
 
         $buyer_email = self::$defaultSpeaker->getEmail();
 
@@ -3026,6 +3026,17 @@ CSV;
         $gateway->shouldReceive('isDeclined')->andReturnUsing(fn(string $status) => $status === 'canceled');
         $gateway->shouldReceive('getPaymentDetailsInfo')->andReturn([]);
         return $gateway;
+    }
+
+    /**
+     * An order service whose gateway accepts every order as is, so a reservation reaches
+     * the last saga tasks without depending on the payment provider.
+     */
+    private function buildOrderServiceWithPassThroughGateway(): SummitOrderService
+    {
+        $gateway = $this->mockGateway();
+        $gateway->shouldReceive('preProcessOrder')->andReturnUsing(fn(SummitOrder $order) => $order);
+        return $this->buildOrderServiceWithGateway($gateway);
     }
 
     private function createCappedTicketType(int $cap): SummitTicketType

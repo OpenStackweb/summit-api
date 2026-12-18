@@ -2877,7 +2877,8 @@ CSV;
             App::make(ICompanyService::class),
             App::make(ITicketFinderStrategyFactory::class),
             App::make(ITransactionService::class),
-            App::make(ILockManagerService::class)
+            App::make(ILockManagerService::class),
+            App::make(ISummitAttendeeCheckInLogService::class)
         );
     }
 

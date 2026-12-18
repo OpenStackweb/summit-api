@@ -959,7 +959,10 @@ class SpeakerRepositoryTest extends ProtectedApiTestCase
         self::$em->persist($speaker);
 
         $this->seedPresentation($speaker, self::$defaultTrack,   'Published', true);
-        $this->seedPresentation($speaker, self::$secondaryTrack, 'Pending (unpublished, unlisted)', false);
+        // seedPresentation creates Received submissions, which are not pending: clear the
+        // status (setProgress never lowers the progress, so the status is the way).
+        $pending = $this->seedPresentation($speaker, self::$secondaryTrack, 'Pending (unpublished, unlisted)', false);
+        $pending->setStatus(null);
         self::$em->flush();
 
         $this->assertEquals(2, $this->countActivitiesOf($speaker, [

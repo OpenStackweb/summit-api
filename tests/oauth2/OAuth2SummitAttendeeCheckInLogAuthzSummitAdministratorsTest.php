@@ -15,7 +15,7 @@ use App\Models\Foundation\Main\IGroup;
 
 /**
  * Same checks as OAuth2SummitAttendeeCheckInLogAuthzAllowedTest for the other allowed,
- * non admin group (summit-administrators).
+ * non admin group (IGroup::SummitAdministrators).
  *
  * Class OAuth2SummitAttendeeCheckInLogAuthzSummitAdministratorsTest
  * @package Tests

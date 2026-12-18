@@ -316,31 +316,29 @@ class ActivitiesCountFilterMappingsTest extends TestCase
     }
 
     #[DataProvider('repositoryProvider')]
-    public function testBuildKeepsAStatusInsideItsOrGroupInsteadOfMakingItMandatory(string $repository_class): void
+    public function testBuildOrsAGroupOfStatusesWithAStandaloneStatus(string $repository_class): void
     {
-        // "id==X ; (presentations_title=@foo , has_accepted_presentations==true)": the
-        // group qualifies a presentation through EITHER branch. Pulling the accepted
-        // branch out would make it mandatory and drop the title branch, so a rejected
-        // "foo" presentation would stop counting.
+        // summit-admin: Selection Status = Accepted + Alternate goes out as one OR group,
+        // Has Pending Submissions = Yes as a separate value. Phase 1 reads every status
+        // per person, so the group is not a stricter condition than a standalone status:
+        // AND-ing (accepted OR alternate) with pending demands a presentation that is
+        // selected and pending at once, which no row is.
         [$extra_filters, $bindings] = $this->buildFor(
             $this->filterOf(
-                FilterElement::makeEqual('id', '1'),
                 [
-                    FilterElement::makeLike('presentations_title', 'foo'),
                     FilterElement::makeEqual('has_accepted_presentations', 'true'),
-                ]
+                    FilterElement::makeEqual('has_alternate_presentations', 'true'),
+                ],
+                FilterElement::makeEqual('has_pending_presentations', 'true')
             ),
             $repository_class
         );
 
-        $this->assertStringContainsString('LOWER(E.Title) like LOWER(:param_1)', $extra_filters);
-        $this->assertStringContainsString('E.Published = 1', $extra_filters);
-        $this->assertMatchesRegularExpression(
-            '/LOWER\(:param_1\)\s+OR\s+\(.*E\.Published = 1/s',
-            $extra_filters,
-            'both branches must live in one OR group'
-        );
-        $this->assertEquals(['summit_id' => 73, 'param_1' => '%foo%'], $bindings);
+        $this->assertStringStartsWith(' AND (', $extra_filters);
+        $this->assertStringContainsString('E.Published = 1', $extra_filters, 'accepted');
+        $this->assertStringContainsString('__sp.`Order` > __cat.SessionCount', $extra_filters, 'alternate');
+        $this->assertStringContainsString("P.Status != 'Received'", $extra_filters, 'pending');
+        $this->assertEquals(['summit_id' => 73], $bindings);
     }
 
     #[DataProvider('repositoryProvider')]
@@ -358,14 +356,36 @@ class ActivitiesCountFilterMappingsTest extends TestCase
 
         $this->assertStringContainsString('E.Published = 1', $extra_filters);
         $this->assertStringContainsString('E.Published = 0 AND NOT EXISTS', $extra_filters);
-        $this->assertStringContainsString(' OR ', $extra_filters);
+        $this->assertStringContainsString(') OR (', $extra_filters);
     }
 
     #[DataProvider('repositoryProvider')]
-    public function testBuildDropsAStatusOrGroupWithAnUnmappedBranchEntirely(string $repository_class): void
+    public function testBuildNarrowsAStatusOredWithAnotherMappedFieldToTheStatus(string $repository_class): void
     {
-        // the term search shape: a person-level branch phase 2 cannot express, next to a
-        // status. The group must stop restricting the count, not leave the status behind.
+        // Known limit of phase 2, documented on buildActivitiesCountFilter: summit-admin
+        // does not send a status OR'd with another field. The status is pulled into the
+        // union and the title branch is dropped, so the group is not rendered whole.
+        [$extra_filters, $bindings] = $this->buildFor(
+            $this->filterOf(
+                FilterElement::makeEqual('id', '1'),
+                [
+                    FilterElement::makeLike('presentations_title', 'foo'),
+                    FilterElement::makeEqual('has_accepted_presentations', 'true'),
+                ]
+            ),
+            $repository_class
+        );
+
+        $this->assertStringContainsString('E.Published = 1', $extra_filters);
+        $this->assertStringNotContainsString('E.Title', $extra_filters);
+        $this->assertEquals(['summit_id' => 73], $bindings);
+    }
+
+    #[DataProvider('repositoryProvider')]
+    public function testBuildNarrowsAStatusOredWithAnUnmappedFieldToTheStatus(string $repository_class): void
+    {
+        // Same limit with a person-level branch: the group stops restricting by itself,
+        // the status it carried is the only thing left.
         [$extra_filters, $bindings] = $this->buildFor(
             $this->filterOf(
                 [
@@ -376,32 +396,9 @@ class ActivitiesCountFilterMappingsTest extends TestCase
             $repository_class
         );
 
-        $this->assertSame('', $extra_filters);
+        $this->assertStringStartsWith(' AND (', $extra_filters);
+        $this->assertStringContainsString('E.Published = 1', $extra_filters);
         $this->assertEquals(['summit_id' => 73], $bindings);
-    }
-
-    #[DataProvider('repositoryProvider')]
-    public function testBuildStillOrsAStandaloneStatusNextToAStatusGroup(string $repository_class): void
-    {
-        [$extra_filters] = $this->buildFor(
-            $this->filterOf(
-                FilterElement::makeEqual('has_pending_presentations', 'true'),
-                [
-                    FilterElement::makeLike('presentations_title', 'foo'),
-                    FilterElement::makeEqual('has_accepted_presentations', 'true'),
-                ]
-            ),
-            $repository_class
-        );
-
-        // the group is AND'd as a whole, the standalone pending sits in its own clause
-        $group = strpos($extra_filters, 'LOWER(E.Title)');
-        $pending = strpos($extra_filters, "P.Status != 'Received'");
-        $this->assertNotFalse($group);
-        $this->assertNotFalse($pending);
-        $this->assertLessThan($pending, $group);
-        $this->assertStringContainsString('E.Published = 1', substr($extra_filters, $group, $pending - $group));
-        $this->assertStringNotContainsString('E.Published = 1', substr($extra_filters, $pending));
     }
 
     #[DataProvider('repositoryProvider')]

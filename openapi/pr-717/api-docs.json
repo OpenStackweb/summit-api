@@ -2787,7 +2787,7 @@
                 ],
                 "summary": "Get member by ID",
                 "description": "Returns a member profile by ID",
-                "operationId": "getMemberByIdProtected",
+                "operationId": "getMemberById",
                 "parameters": [
                     {
                         "name": "member_id",
@@ -2848,7 +2848,7 @@
                 ],
                 "summary": "Get member by ID",
                 "description": "Returns a member profile by ID",
-                "operationId": "getMemberById",
+                "operationId": "getMemberByIdPublic",
                 "parameters": [
                     {
                         "name": "member_id",

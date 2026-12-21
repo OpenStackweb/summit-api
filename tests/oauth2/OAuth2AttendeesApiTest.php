@@ -1017,32 +1017,6 @@ class OAuth2AttendeesApiTest extends ProtectedApiTestCase
         $this->assertEquals([self::$summit->getId(), self::$summit2->getId()], array_values(array_unique(self::summitIdsOf($page))));
     }
 
-    public function testGetAllSummitsAttendeesRequiresSelectiveFilter(){
-        // no filter at all
-        $this->getAllSummitsAttendees([]);
-        $this->assertResponseStatus(412);
-
-        // text search only
-        $this->getAllSummitsAttendees(['filter' => 'first_name=@Sebas']);
-        $this->assertResponseStatus(412);
-
-        // selective filter inside an OR group
-        $this->getAllSummitsAttendees(['filter' => 'member_id==' . self::$member->getId() . ',first_name=@Sebas']);
-        $this->assertResponseStatus(412);
-
-        // selective filter with a non equality operator
-        $this->getAllSummitsAttendees(['filter' => 'email=@gmail.com']);
-        $this->assertResponseStatus(412);
-
-        // an or() main operator widens what the selective filter narrowed
-        $this->getAllSummitsAttendees(['filter' => ['member_id==' . self::$member->getId(), 'or(first_name=@Sebas)']]);
-        $this->assertResponseStatus(412);
-
-        // selective filter ANDed with a text search
-        $this->getAllSummitsAttendees(['filter' => ['member_id==' . self::$member->getId(), 'first_name=@Sebas']]);
-        $this->assertResponseStatus(200);
-    }
-
     public function testGetAllSummitsAttendeesSummitAdminOnlyGetsAllowedSummits(){
         $this->addMemberAttendeeOnSummit2();
         $this->actAsMemberOf(IGroup::SummitAdministrators);

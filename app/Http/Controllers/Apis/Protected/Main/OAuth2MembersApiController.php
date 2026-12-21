@@ -371,7 +371,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
 
     #[OA\Get(
         path: '/api/v1/members/{member_id}',
-        operationId: 'getMemberByIdProtected',
+        operationId: 'getMemberById',
         summary: 'Get member by ID',
         description: 'Returns a member profile by ID',
         tags: ['Members'],
@@ -401,7 +401,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
     )]
     #[OA\Get(
         path: '/api/public/v1/members/{member_id}',
-        operationId: 'getMemberById',
+        operationId: 'getMemberByIdPublic',
         summary: 'Get member by ID',
         description: 'Returns a member profile by ID. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.',
         tags: ['Members (Public)', 'Public'],

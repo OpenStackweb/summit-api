@@ -585,7 +585,7 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
     }
 
     public function testGetMemberByIdProtectedNotFound(){
-        $this->call(
+        $response = $this->call(
             "GET",
             "/api/v1/members/0",
             [],
@@ -595,6 +595,8 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         );
 
         $this->assertResponseStatus(404);
+        // the controller's 404, not the framework's for a missing route
+        $this->assertEquals('Entity Not Found.', json_decode($response->getContent())->message ?? null);
     }
 
     public function testGetMemberByIdProtectedIsForAdminsOnly(){

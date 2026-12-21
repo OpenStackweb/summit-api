@@ -370,6 +370,36 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
     }
 
     #[OA\Get(
+        path: '/api/v1/members/{member_id}',
+        operationId: 'getMemberByIdProtected',
+        summary: 'Get member by ID',
+        description: 'Returns a member profile by ID',
+        tags: ['Members'],
+        x: [
+            'required-groups' => [
+                IGroup::SuperAdmins,
+                IGroup::Administrators,
+                IGroup::SummitAdministrators,
+            ]
+        ],
+        security: [['members_oauth2' => [
+            MemberScopes::ReadMemberData,
+        ]]],
+        parameters: [
+            new OA\Parameter(name: 'member_id', in: 'path', required: true, description: 'Member ID', schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(name: 'expand', in: 'query', required: false, description: 'Expand relationships', schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(
+                response: Response::HTTP_OK,
+                description: 'Successful operation',
+                content: new OA\JsonContent(ref: '#/components/schemas/Member')
+            ),
+            new OA\Response(response: Response::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
+            new OA\Response(response: Response::HTTP_NOT_FOUND, description: 'Member not found'),
+        ]
+    )]
+    #[OA\Get(
         path: '/api/public/v1/members/{member_id}',
         operationId: 'getMemberById',
         summary: 'Get member by ID',

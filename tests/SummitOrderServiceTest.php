@@ -730,8 +730,10 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
             $task->run([]);
             $this->fail('Expected ValidationException was not thrown');
         } catch (ValidationException $ex) {
-            $this->assertStringContainsString($email, $ex->getMessage());
-            $this->assertStringContainsString('already being processed', $ex->getMessage());
+            // the message must not name anyone: the colliding attendee may not be the buyer
+            $this->assertStringNotContainsString($email, $ex->getMessage());
+            $this->assertStringContainsString('one of the attendees on this order', $ex->getMessage());
+            $this->assertInstanceOf(UniqueConstraintViolationException::class, $ex->getPrevious());
         }
     }
 

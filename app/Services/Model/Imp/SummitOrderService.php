@@ -700,11 +700,11 @@ final class ReserveOrderTask extends AbstractTask
             // a concurrent reserve for the same attendee email won the race on the (SummitID, Email) unique index
             if (!str_contains($ex->getMessage(), 'SummitAttendee_Email_SummitID')) throw $ex;
             Log::warning(sprintf("ReserveOrderTask::run duplicate attendee on concurrent reserve: %s", $ex->getMessage()));
+            // the colliding attendee may not be the buyer, so the message names nobody
             throw new ValidationException(
-                sprintf(
-                    "A registration for %s is already being processed, please refresh and check your orders.",
-                    $this->payload['owner_email']
-                )
+                "Another registration for one of the attendees on this order is being processed right now. Please wait a few seconds and try again.",
+                0,
+                $ex
             );
         }
     }

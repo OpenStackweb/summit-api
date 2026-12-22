@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "47ab6f8a1e092da7da5d8be13a6ca228",
+    "content-hash": "949f5f5a0921a4f9733062421c90aeff",
     "packages": [
         {
             "name": "affinipay/chargeio-php",
@@ -2203,19 +2203,20 @@
         },
         {
             "name": "fntechgit/base-api-utils-lv",
-            "version": "v1.0.0-beta.4",
+            "version": "dev-feature/transaction-service",
             "source": {
                 "type": "git",
                 "url": "https://github.com/fntechgit/base-api-utils-lv.git",
-                "reference": "33847cda6427dadda0f16a455f6771c86e01560a"
+                "reference": "ec778a40e80d5ac1c45492a77f6a831e6b13ad76"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/33847cda6427dadda0f16a455f6771c86e01560a",
-                "reference": "33847cda6427dadda0f16a455f6771c86e01560a",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/ec778a40e80d5ac1c45492a77f6a831e6b13ad76",
+                "reference": "ec778a40e80d5ac1c45492a77f6a831e6b13ad76",
                 "shasum": ""
             },
             "require": {
+                "doctrine/dbal": "^3.0",
                 "doctrine/orm": "^3.3",
                 "ezyang/htmlpurifier": "^4.17",
                 "illuminate/http": "^12.0|^13.0",
@@ -2226,6 +2227,7 @@
             },
             "require-dev": {
                 "ext-pdo_sqlite": "*",
+                "mockery/mockery": "^1.6",
                 "orchestra/testbench": "^10.0|^11.0",
                 "phpunit/phpunit": "^11.5|^12.0",
                 "symfony/cache": "^7.0"
@@ -2243,12 +2245,12 @@
             "license": [
                 "Apache-2.0"
             ],
-            "description": "Shared API utilities (filters, ordering, pagination, model serializers, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
+            "description": "Shared API utilities (filters, ordering, pagination, model serializers, transaction service, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
             "support": {
                 "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
-                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.4"
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/feature/transaction-service"
             },
-            "time": "2026-12-18T03:24:13+00:00"
+            "time": "2026-12-22T15:57:30+00:00"
         },
         {
             "name": "fruitcake/php-cors",
@@ -14447,7 +14449,7 @@
     "minimum-stability": "dev",
     "stability-flags": {
         "affinipay/chargeio-php": 20,
-        "fntechgit/base-api-utils-lv": 10
+        "fntechgit/base-api-utils-lv": 20
     },
     "prefer-stable": true,
     "prefer-lowest": false,

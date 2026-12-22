@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-07-10
 - **Branch:** `hotfix/doctrine-tx-manager`
-- **Component:** `app/Services/Utils/DoctrineTransactionService.php`
+- **Component:** `DoctrineTransactionService`. It was `app/Services/Utils/DoctrineTransactionService.php` when this ADR was written; since 2026-12 it ships in the shared library [`fntechgit/base-api-utils-lv`](https://github.com/fntechgit/base-api-utils-lv) (`src/Doctrine/DoctrineTransactionService.php`), with the behaviour decided here.
 
 ## Context
 
@@ -270,7 +270,7 @@ rather than the nested-rollback contract itself.
 
 | File | What's covered |
 |---|---|
-| `tests/Unit/Services/DoctrineTransactionServiceTest.php` | 28 tests: root/nested routing, savepoints never enabled/queried, fail-fast on a closed `EntityManager`, no retry after an ambiguous commit failure, refusal of closed-EM re-entry while a transaction is still active, rollback failures never masking the original exception, broken manager/connection discarded when the rollback itself fails, deterministic rollback-only failure at root commit never misclassified as ambiguous, `\Error` handled alongside `\Exception`, `em->clear()` on root failure. |
+| `tests/Transactions/DoctrineTransactionServiceTest.php` in `fntechgit/base-api-utils-lv` (moved there with the service from `tests/Unit/Services/DoctrineTransactionServiceTest.php`) | 28 tests when this ADR was written: root/nested routing, savepoints never enabled/queried, fail-fast on a closed `EntityManager`, no retry after an ambiguous commit failure, refusal of closed-EM re-entry while a transaction is still active, rollback failures never masking the original exception, broken manager/connection discarded when the rollback itself fails, deterministic rollback-only failure at root commit never misclassified as ambiguous, `\Error` handled alongside `\Exception`, `em->clear()` on root failure. |
 
 ### Business-service outer/inner pairs (functional, real DB)
 

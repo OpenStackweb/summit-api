@@ -76,7 +76,10 @@ final class BaseServicesProvider extends ServiceProvider
         App::singleton(IPermissionsManager::class, PermissionsManager::class);
 
         App::singleton(ITransactionService::class, function () {
-            return new DoctrineTransactionService(SilverstripeBaseModel::EntityManager);
+            return new DoctrineTransactionService(
+                App::make(\Doctrine\Persistence\ManagerRegistry::class),
+                SilverstripeBaseModel::EntityManager
+            );
         });
 
         App::singleton(IEncryptionService::class, function () {

@@ -134,6 +134,43 @@ class OAuth2BearerEndpointCacheTest extends TestCase
         $this->addToAssertionCount(Mockery::getContainer()->mockery_getExpectationCount());
     }
 
+    public function testCacheReadFailureFallsBackToRepository(): void
+    {
+        Cache::shouldReceive('get')->andThrow(new \RedisException('cache down'));
+        Cache::shouldReceive('flush');
+        $repo = Mockery::mock(IApiEndpointRepository::class);
+        $repo->shouldReceive('getApiEndpointByUrlAndMethod')
+            ->once()
+            ->andReturn($this->endpoint(true, ['scope-a']));
+
+        $this->assertSame(['scope-a'], $this->lookup($repo)['scopes']);
+    }
+
+    public function testCacheWriteFailureQueriesRepositoryOnce(): void
+    {
+        Cache::shouldReceive('get')
+            ->andReturnUsing(fn($key) => $key === OAuth2BearerAccessTokenRequestValidator::EndpointCacheVersionKey ? 'v1' : null);
+        Cache::shouldReceive('put')->once()->andThrow(new \RedisException('read only replica'));
+        Cache::shouldReceive('flush');
+        $repo = Mockery::mock(IApiEndpointRepository::class);
+        $repo->shouldReceive('getApiEndpointByUrlAndMethod')
+            ->once()
+            ->andReturn($this->endpoint(true, ['scope-a']));
+
+        $this->assertSame(['scope-a'], $this->lookup($repo)['scopes']);
+    }
+
+    public function testRepositoryFailurePropagatesAndIsNotRetried(): void
+    {
+        $repo = Mockery::mock(IApiEndpointRepository::class);
+        $repo->shouldReceive('getApiEndpointByUrlAndMethod')
+            ->once()
+            ->andThrow(new \RuntimeException('db down'));
+
+        $this->expectException(\RuntimeException::class);
+        $this->lookup($repo);
+    }
+
     public function testFlushForcesNewLookup(): void
     {
         $repo = Mockery::mock(IApiEndpointRepository::class);

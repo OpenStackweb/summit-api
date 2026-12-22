@@ -108,23 +108,44 @@ class OAuth2BearerAccessTokenRequestValidator
             return $loader();
         }
 
-        // a missing version (cache cleared or evicted) gets a fresh one, so entries cached under
-        // a previous version are never read again
-        $version = Cache::get(self::EndpointCacheVersionKey);
-        if (is_null($version)) {
-            Cache::add(self::EndpointCacheVersionKey, uniqid('', true));
+        // cache errors must not fail the request, so read and write are guarded on their own:
+        // the loader runs once, and its failures propagate
+        try {
+            // a missing version (cache cleared or evicted) gets a fresh one, so entries cached under
+            // a previous version are never read again
             $version = Cache::get(self::EndpointCacheVersionKey);
+            if (is_null($version)) {
+                Cache::add(self::EndpointCacheVersionKey, uniqid('', true));
+                $version = Cache::get(self::EndpointCacheVersionKey);
+            }
+
+            $key = sprintf
+            (
+                'api_endpoint_%s_%s_%s',
+                $version,
+                $route,
+                $method
+            );
+
+            $info = Cache::get($key);
+        } catch (\Throwable $ex) {
+            Log::warning($ex);
+            return $loader();
         }
 
-        $key = sprintf
-        (
-            'api_endpoint_%s_%s_%s',
-            $version,
-            $route,
-            $method
-        );
+        if (!is_null($info)) {
+            return $info;
+        }
 
-        return Cache::remember($key, $lifetime, $loader);
+        $info = $loader();
+
+        try {
+            Cache::put($key, $info, $lifetime);
+        } catch (\Throwable $ex) {
+            Log::warning($ex);
+        }
+
+        return $info;
     }
 
     /**

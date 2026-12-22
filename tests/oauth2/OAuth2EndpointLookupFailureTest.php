@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
 use LaravelDoctrine\ORM\Facades\Registry;
 use Mockery;
 
@@ -66,6 +67,14 @@ class OAuth2EndpointLookupFailureTest extends ProtectedApiTestCase
         App::forgetInstance(IApiEndpointRepository::class);
     }
 
+    private function setCacheRedisPort($port): void
+    {
+        Config::set('database.redis.cache.port', $port);
+        App::forgetInstance('redis');
+        Redis::clearResolvedInstance('redis');
+        Cache::forgetDriver('redis');
+    }
+
     private function takeConfigDbDown(): void
     {
         // nothing listens on this port
@@ -94,6 +103,19 @@ class OAuth2EndpointLookupFailureTest extends ProtectedApiTestCase
         );
 
         return $this->call('GET', $url, [], [], [], $this->getAuthHeaders())->getStatusCode();
+    }
+
+    public function testRequestSucceedsWhenCacheRedisIsDown(): void
+    {
+        $port = Config::get('database.redis.cache.port');
+        try {
+            // nothing listens on this port
+            $this->setCacheRedisPort(1);
+            // a protected route with no other use of the cache
+            $this->assertSame(200, $this->call('GET', '/api/v1/companies', [], [], [], $this->getAuthHeaders())->getStatusCode());
+        } finally {
+            $this->setCacheRedisPort($port);
+        }
     }
 
     public function testLookupFailureIsNotCached(): void

@@ -69,7 +69,7 @@ final class SponsorImportPlanner
 
             $tier_names = [];
             foreach (explode(ISummitSponsorService::ImportTierSeparator, $input['tier']) as $segment) {
-                $segment = trim($segment);
+                $segment = preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $segment);
                 if ($segment !== '') $tier_names[] = $segment;
             }
             if (count($tier_names) === 0) {
@@ -107,9 +107,9 @@ final class SponsorImportPlanner
                 continue;
             }
 
+            $key = CompanyNameMatcher::key($company_name);
             if ($match['match'] === 'none') {
                 $row['company'] = ['id' => null, 'name' => $company_name, 'match' => 'new'];
-                $key = CompanyNameMatcher::key($company_name);
                 $identity = $key !== '' ? 'key:' . $key : 'name:' . mb_strtolower($company_name);
                 $is_sponsor = false;
             } else {
@@ -124,8 +124,20 @@ final class SponsorImportPlanner
                         }
                     }
                 }
-                $row['company'] = ['id' => $id, 'name' => $name, 'match' => $match['match']];
-                $identity = 'id:' . $id;
+                $match_type = $match['match'];
+                if (!isset($this->sponsor_company_ids[$id])) {
+                    // another record of the same company may already sponsor the show
+                    foreach ($this->matcher->sameKey($company_name) as $same) {
+                        if (isset($this->sponsor_company_ids[$same['id']])) {
+                            $id = $same['id'];
+                            $name = $same['name'];
+                            $match_type = 'normalized';
+                            break;
+                        }
+                    }
+                }
+                $row['company'] = ['id' => $id, 'name' => $name, 'match' => $match_type];
+                $identity = $key !== '' ? 'key:' . $key : 'id:' . $id;
                 $is_sponsor = isset($this->sponsor_company_ids[$id]);
             }
 

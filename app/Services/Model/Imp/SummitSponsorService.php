@@ -301,7 +301,9 @@ final class SummitSponsorService
             // the type FK is SET NULL on delete, and getType() is not nullable
             if (!$summit_sponsorship_type instanceof SummitSponsorshipType || !$summit_sponsorship_type->hasType()) continue;
             $type = $summit_sponsorship_type->getType();
-            $tiers[mb_strtolower($type->getName())] = ['id' => $summit_sponsorship_type->getId(), 'name' => $type->getName()];
+            // same trim as CSV cells, so NBSP padding on a stored name can't defeat the match
+            $tier_key = mb_strtolower(preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $type->getName()));
+            $tiers[$tier_key] = ['id' => $summit_sponsorship_type->getId(), 'name' => $type->getName()];
         }
 
         $sponsor_company_ids = [];
@@ -373,7 +375,8 @@ final class SummitSponsorService
             foreach ($csv->getRecords() as $offset => $record) {
                 $company = (string)($record[$columns['company']] ?? '');
                 $tier = (string)($record[$columns['tier']] ?? '');
-                if (trim($company) === '' && trim($tier) === '') continue;
+                // blank row; cells may hold only NBSP
+                if (!preg_match('/[^\s\x{00A0}]/u', $company . $tier)) continue;
                 // fail on the first row over the cap instead of building the whole file
                 if (count($rows) >= ISummitSponsorService::ImportMaxRows)
                     throw new ValidationException(sprintf("File has more than %d rows.", ISummitSponsorService::ImportMaxRows));

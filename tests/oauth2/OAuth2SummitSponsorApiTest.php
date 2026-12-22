@@ -2003,8 +2003,8 @@ final class OAuth2SummitSponsorApiTest extends ProtectedApiTestCase
 
     public function testImportHandlesExcelQuirks(){
         $name = $this->newCompanyName();
-        // ",\r\n" is Excel's formatted-but-empty row: League keeps it, the import must skip it
-        $content = "\xEF\xBB\xBF Company ,TIER\r\n\"{$name}, Inc.\",Default\r\n,\r\n\r\n";
+        // ",\r\n" is Excel's formatted-but-empty row: League keeps it, the import must skip it, also with NBSP cells
+        $content = "\xEF\xBB\xBF Company ,TIER\r\n\"{$name}, Inc.\",Default\r\n,\r\n\u{00A0},\u{00A0}\r\n\r\n";
 
         $response = $this->importCsv($content, true);
         $this->assertResponseStatus(200);
@@ -2015,6 +2015,16 @@ final class OAuth2SummitSponsorApiTest extends ProtectedApiTestCase
         $this->assertSame(2, $report['rows'][0]['row']);
         $this->assertSame("{$name}, Inc.", $report['rows'][0]['company_input']);
         $this->assertSame(1, $report['summary']['total']);
+    }
+
+    public function testImportMatchesTierStoredWithTrailingNbsp(){
+        self::$default_sponsor_ship_type->setName("Default\u{00A0}");
+        Registry::getManager(SilverstripeBaseModel::EntityManager)->flush();
+
+        $response = $this->importCsv("company,tier\n\"{$this->newCompanyName()}\",Default\n", true);
+        $this->assertResponseStatus(200);
+        $report = json_decode($response->getContent(), true);
+        $this->assertSame('create', $report['rows'][0]['action']);
     }
 
     public function testImportRecognizesHeaderWithTrailingNbsp(){

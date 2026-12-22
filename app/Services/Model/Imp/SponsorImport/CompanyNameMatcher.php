@@ -108,6 +108,16 @@ final class CompanyNameMatcher
         return $this->names[$id] ?? null;
     }
 
+    /**
+     * @param string $name
+     * @return list<array{id:int,name:string}> companies with the same normalized key as $name
+     */
+    public function sameKey(string $name): array
+    {
+        $key = self::key($name);
+        return $key === '' ? [] : ($this->by_key[$key] ?? []);
+    }
+
     public function resolve(string $name): array
     {
         $exact_key = self::exactKey($name);

@@ -152,6 +152,33 @@ final class SponsorImportPlannerTest extends TestCase
         $this->assertSame(['id' => 99, 'name' => 'Acme', 'match' => 'exact'], $out[0]['company']);
     }
 
+    private function microsoftPlanner(array $sponsor_company_ids): SponsorImportPlanner
+    {
+        $matcher = new CompanyNameMatcher([
+            ['id' => 5, 'name' => 'Microsoft Corporation'],
+            ['id' => 9, 'name' => 'Microsoft'],
+        ]);
+        return new SponsorImportPlanner($matcher, ['gold' => ['id' => 1, 'name' => 'Gold']], $sponsor_company_ids);
+    }
+
+    public function testExactMatchIsSkippedWhenAnotherRecordOfTheCompanyAlreadySponsors(): void
+    {
+        $out = $this->microsoftPlanner([5])->plan([$this->row(2, 'Microsoft', 'Gold')]);
+        $this->assertSame('skip_existing_sponsor', $out[0]['action']);
+        $this->assertSame(['id' => 5, 'name' => 'Microsoft Corporation', 'match' => 'normalized'], $out[0]['company']);
+    }
+
+    public function testTwoRecordsOfOneCompanyInTheFileCreateOneSponsor(): void
+    {
+        $out = $this->microsoftPlanner([])->plan([
+            $this->row(2, 'Microsoft', 'Gold'),
+            $this->row(3, 'Microsoft Corporation', 'Gold'),
+        ]);
+        $this->assertSame(['create', 'skip_duplicate'], array_column($out, 'action'));
+        $this->assertSame(9, $out[0]['company']['id']);
+        $this->assertSame(2, $out[1]['duplicate_of_row']);
+    }
+
     public function testSummarizeCountsEachAction(): void
     {
         $rows = $this->planner()->plan([
@@ -242,6 +269,13 @@ final class SponsorImportPlannerTest extends TestCase
         $out = $this->planner()->plan([$this->row(2, "\u{00A0}Acme\u{00A0}", 'Gold')]);
         $this->assertSame('create', $out[0]['action']);
         $this->assertSame(['id' => 7, 'name' => 'Acme', 'match' => 'exact'], $out[0]['company']);
+    }
+
+    public function testTierSegmentsTrimNbsp(): void
+    {
+        $out = $this->planner()->plan([$this->row(2, 'Acme', "Gold\u{00A0}|\u{00A0}Silver")]);
+        $this->assertSame('create', $out[0]['action']);
+        $this->assertSame(['Gold', 'Silver'], $out[0]['tiers']);
     }
 
     public function testSummarizeCountsCompanyCreatedBeforeFailedSponsor(): void

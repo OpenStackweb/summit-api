@@ -613,6 +613,28 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         $this->assertEquals($expected, $groups);
     }
 
+    public function testGetMemberByIdProtectedDeniesNonAdmins(){
+        // the persisted group is already track-chairs (setUp); the token's administrator groups are replaced too
+        self::$service = new AccessTokenServiceStub([['slug' => IGroup::TrackChairs]]);
+        App::singleton(IAccessTokenService::class, function () { return self::$service; });
+        self::$service->setUserId(self::$member->getUserExternalId());
+        self::$service->setUserExternalId(self::$member->getUserExternalId());
+        self::$service->setUserEmail(self::$member->getEmail());
+        self::$service->setUserFirstName(self::$member->getFirstName());
+        self::$service->setUserLastName(self::$member->getLastName());
+
+        $this->call(
+            "GET",
+            "/api/v1/members/" . self::$member2->getId(),
+            [],
+            [],
+            [],
+            ["HTTP_Authorization" => " Bearer " . $this->access_token]
+        );
+
+        $this->assertResponseStatus(403);
+    }
+
     public function testUpdateMyMember(){
         $params = [];
 

@@ -16,9 +16,11 @@ use App\Models\Foundation\Main\IGroup;
 use App\Models\ResourceServer\IAccessTokenService;
 use App\Models\ResourceServer\IApiEndpointRepository;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use LaravelDoctrine\ORM\Facades\Registry;
+use Mockery;
 
 /**
  * Class OAuth2EndpointLookupFailureTest
@@ -75,6 +77,13 @@ class OAuth2EndpointLookupFailureTest extends ProtectedApiTestCase
         $this->setConfigDbPort($this->config_db_port);
     }
 
+    private function forgetUserAuthCache(): void
+    {
+        $route = '/api/v1/summits/{id}/attendees/{attendee_id}/check-in-logs';
+        Cache::forget(sprintf('user_auth_endpoint_%s_GET', $route));
+        Cache::forget(sprintf('user_auth_endpoint_%s_GET_%s', $route, self::$member->getId()));
+    }
+
     private function getCheckInLogs(): int
     {
         $url = sprintf
@@ -96,4 +105,30 @@ class OAuth2EndpointLookupFailureTest extends ProtectedApiTestCase
         $this->bringConfigDbBack();
         $this->assertSame(403, $this->getCheckInLogs());
     }
+
+    public function testGroupCheckFailsClosedWhenConfigDbIsDown(): void
+    {
+        // warms the validator cache
+        $this->assertSame(403, $this->getCheckInLogs());
+        // as after a deploy: the group check has to look the endpoint up again
+        $this->forgetUserAuthCache();
+
+        $this->takeConfigDbDown();
+        $status = $this->getCheckInLogs();
+        $this->assertGreaterThanOrEqual(400, $status);
+    }
+
+    public function testGroupCheckDeniesWhenEndpointIsNotFound(): void
+    {
+        $this->assertSame(403, $this->getCheckInLogs());
+        $this->forgetUserAuthCache();
+
+        // the validator still has the endpoint cached, but the group check does not find it
+        $repository = Mockery::mock(IApiEndpointRepository::class);
+        $repository->shouldReceive('getApiEndpointByUrlAndMethod')->once()->andReturn(null);
+        App::instance(IApiEndpointRepository::class, $repository);
+
+        $this->assertSame(403, $this->getCheckInLogs());
+    }
 }
+

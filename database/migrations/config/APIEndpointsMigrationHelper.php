@@ -32,9 +32,9 @@
  *   }
  *
  * Note: the bearer token validator caches the endpoint lookup (cache_api_response.api_endpoint_lifetime).
- * A deploy running these migrations must flush it (php artisan cache:clear, or
- * OAuth2BearerAccessTokenRequestValidator::flushEndpointCache()), otherwise new routes
- * answer 400 until the lifetime expires.
+ * Running doctrine:migrations:migrate, execute or rollback invalidates it. After changing endpoints or
+ * scopes any other way run php artisan api-endpoints:flush-cache, never cache:clear, which flushes
+ * the whole Redis db (access tokens, revocation markers, locks, rate limits).
  */
 trait APIEndpointsMigrationHelper
 {

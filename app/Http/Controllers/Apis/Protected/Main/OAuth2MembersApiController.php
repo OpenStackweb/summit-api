@@ -103,7 +103,7 @@ final class OAuth2MembersApiController extends OAuth2ProtectedController
                 response: Response::HTTP_OK,
                 description: 'Successful operation. Service tokens and admins get AdminMember items; other callers get Member items.',
                 content: new OA\JsonContent(
-                    oneOf: [
+                    anyOf: [
                         new OA\Schema(ref: '#/components/schemas/PaginatedMembersResponse'),
                         new OA\Schema(ref: '#/components/schemas/PaginatedAdminMembersResponse'),
                     ]

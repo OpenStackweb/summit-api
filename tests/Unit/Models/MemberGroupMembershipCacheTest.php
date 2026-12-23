@@ -193,4 +193,16 @@ final class MemberGroupMembershipCacheTest extends TestCase
         $member->removeFromGroup($group);
         $this->assertFalse($member->belongsToGroup(IGroup::Testers));
     }
+
+    public function testUnflushedRemovalOfAStoredMembershipIsVisibleToGroupChecks(): void
+    {
+        $member = $this->loadMember(self::$member->getId());
+        $this->assertTrue($member->isOnGroup(IGroup::TrackChairs, true));
+
+        $group = $member->getGroupByCode(IGroup::TrackChairs);
+        // not flushed: Group_Members still holds the row
+        $member->removeFromGroup($group);
+
+        $this->assertFalse($member->isOnGroup(IGroup::TrackChairs, true));
+    }
 }

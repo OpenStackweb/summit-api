@@ -28,6 +28,7 @@ use utils\DoctrineFilterMapping;
 use utils\DoctrineSwitchFilterMapping;
 use utils\Filter;
 use utils\Order;
+use utils\PunnyCodeHelper;
 use utils\PagingInfo;
 use utils\PagingResponse;
 
@@ -114,6 +115,8 @@ final class DoctrineSummitOrderRepository
      */
     public function getAllByOwnerEmailAndOwnerNotSet(string $email)
     {
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return [];
 
         $query = $this->getEntityManager()
             ->createQueryBuilder()
@@ -122,7 +125,7 @@ final class DoctrineSummitOrderRepository
             ->where("e.owner_email = :owner_email")
             ->andWhere("e.owner is null");
 
-        $query->setParameter("owner_email", trim($email));
+        $query->setParameter("owner_email", $email);
         return $query->getQuery()->getResult();
     }
 

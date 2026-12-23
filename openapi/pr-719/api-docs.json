@@ -2488,7 +2488,7 @@
                     {
                         "name": "filter",
                         "in": "query",
-                        "description": "Filter by irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type",
+                        "description": "Filter by id, irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type. Several ids in one call: id==1||2||3",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -2566,7 +2566,7 @@
                     {
                         "name": "filter",
                         "in": "query",
-                        "description": "Filter by irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type",
+                        "description": "Filter by id, irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type. Several ids in one call: id==1||2||3",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -2593,11 +2593,18 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Successful operation",
+                        "description": "Successful operation. Service tokens and admins get AdminMember items; other callers get Member items.",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/PaginatedMembersResponse"
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/PaginatedMembersResponse"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/PaginatedAdminMembersResponse"
+                                        }
+                                    ]
                                 }
                             }
                         }
@@ -70346,6 +70353,10 @@
                             "user_external_id": {
                                 "type": "integer"
                             },
+                            "public_profile_show_bio": {
+                                "description": "Whether the member shows the bio publicly. When false, the public routes return an empty bio, gender, company, state and country.",
+                                "type": "boolean"
+                            },
                             "rsvp": {
                                 "description": "Array of RSVP IDs, full objects available when expand=rsvp",
                                 "type": "array",
@@ -90036,6 +90047,24 @@
                                 "type": "array",
                                 "items": {
                                     "$ref": "#/components/schemas/Member"
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "PaginatedAdminMembersResponse": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/PaginateDataSchemaResponse"
+                    },
+                    {
+                        "properties": {
+                            "data": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/AdminMember"
                                 }
                             }
                         },

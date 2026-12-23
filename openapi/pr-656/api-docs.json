@@ -2461,7 +2461,7 @@
                     "Public"
                 ],
                 "summary": "Get all members",
-                "description": "Returns a paginated list of members with optional filtering, sorting and search capabilities",
+                "description": "Returns a paginated list of members with optional filtering, sorting and search capabilities. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.",
                 "operationId": "getAllMembersPublic",
                 "parameters": [
                     {
@@ -2488,7 +2488,7 @@
                     {
                         "name": "filter",
                         "in": "query",
-                        "description": "Filter by irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type",
+                        "description": "Filter by id, irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type. Several ids in one call: id==1||2||3",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -2527,8 +2527,8 @@
                     "400": {
                         "description": "Bad request"
                     },
-                    "401": {
-                        "description": "Unauthorized"
+                    "404": {
+                        "description": "Public member directory disabled (PUBLIC_MEMBER_DIRECTORY_ENABLED=false)"
                     }
                 }
             }
@@ -2566,7 +2566,7 @@
                     {
                         "name": "filter",
                         "in": "query",
-                        "description": "Filter by irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type",
+                        "description": "Filter by id, irc, twitter, first_name, last_name, email, group_slug, group_id, email_verified, active, github_user, full_name, created, last_edited, membership_type. Several ids in one call: id==1||2||3",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -2593,11 +2593,18 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Successful operation",
+                        "description": "Successful operation. Service tokens and admins get AdminMember items; other callers get Member items.",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/PaginatedMembersResponse"
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/PaginatedMembersResponse"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/PaginatedAdminMembersResponse"
+                                        }
+                                    ]
                                 }
                             }
                         }
@@ -2625,8 +2632,77 @@
                     "Public"
                 ],
                 "summary": "Get all member companies",
-                "description": "Returns a paginated list of companies from member profiles",
+                "description": "Returns a paginated list of companies from member profiles. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.",
                 "operationId": "getAllMemberCompanies",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "Page number",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "default": 1
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "Items per page",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "default": 10,
+                            "maximum": 100
+                        }
+                    },
+                    {
+                        "name": "filter",
+                        "in": "query",
+                        "description": "Filter by company",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Order by company",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedMemberCompaniesResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad request"
+                    },
+                    "404": {
+                        "description": "Public member directory disabled (PUBLIC_MEMBER_DIRECTORY_ENABLED=false)"
+                    }
+                }
+            }
+        },
+        "/api/v1/members/all/companies": {
+            "get": {
+                "tags": [
+                    "Members"
+                ],
+                "summary": "Get all member companies",
+                "description": "Returns a paginated list of companies from member profiles",
+                "operationId": "getAllMemberCompaniesAuthenticated",
                 "parameters": [
                     {
                         "name": "page",
@@ -2684,8 +2760,18 @@
                     },
                     "401": {
                         "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden: the token lacks the members/read scope"
                     }
-                }
+                },
+                "security": [
+                    {
+                        "members_oauth2": [
+                            "http://localhost/members/read"
+                        ]
+                    }
+                ]
             }
         },
         "/api/v1/members/me": {
@@ -2787,7 +2873,7 @@
                     "Public"
                 ],
                 "summary": "Get member by ID",
-                "description": "Returns a member profile by ID",
+                "description": "Returns a member profile by ID. Anonymous, and off unless the deployment sets PUBLIC_MEMBER_DIRECTORY_ENABLED=true; when off it answers 404.",
                 "operationId": "getMemberById",
                 "parameters": [
                     {
@@ -2820,11 +2906,8 @@
                             }
                         }
                     },
-                    "401": {
-                        "description": "Unauthorized"
-                    },
                     "404": {
-                        "description": "Member not found"
+                        "description": "Member not found, or public member directory disabled (PUBLIC_MEMBER_DIRECTORY_ENABLED=false)"
                     }
                 }
             }
@@ -12919,6 +13002,9 @@
                     "404": {
                         "description": "not found"
                     },
+                    "412": {
+                        "description": "Validation Error: sponsors still hold a summit tier of this type"
+                    },
                     "500": {
                         "description": "Server Error"
                     }
@@ -15297,6 +15383,212 @@
                 ]
             }
         },
+        "/api/v1/summits/{id}/attendees/{attendee_id}/check-in-logs": {
+            "get": {
+                "tags": [
+                    "Summit Attendee Check In Logs"
+                ],
+                "summary": "Get the check in / check out history of an attendee",
+                "description": "Returns a paginated list of check in / check out records for a specific attendee. Allows ordering, filtering and pagination.",
+                "operationId": "getAllAttendeeCheckInLogs",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "The summit id",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "attendee_id",
+                        "in": "path",
+                        "description": "The attendee id",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "The page number",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "description": "The number of items per page",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "filter[]",
+                        "in": "query",
+                        "description": "Filter check in logs. Available filters: id==, action==, source==, actor_id==, client_id (==, @@, =@), created (>, <, <=, >=, ==, []), actor_email (==, @@, =@)",
+                        "required": false,
+                        "explode": true,
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Order by field. Valid fields: id, created, action, source, actor_email",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "expand",
+                        "in": "query",
+                        "description": "Expand related entities. Available expansions: actor",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PaginatedSummitAttendeeCheckInLogsResponse"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Summit or attendee not found"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "400": {
+                        "description": "Invalid filter or order parameter"
+                    }
+                },
+                "security": [
+                    {
+                        "summit_attendee_check_in_log_oauth2": [
+                            "http://localhost/summits/read/all"
+                        ]
+                    }
+                ],
+                "x-required-groups": [
+                    "super-admins",
+                    "administrators",
+                    "summit-front-end-administrators",
+                    "summit-registration-administrators"
+                ]
+            }
+        },
+        "/api/v1/summits/{id}/attendees/{attendee_id}/check-in-logs/csv": {
+            "get": {
+                "tags": [
+                    "Summit Attendee Check In Logs"
+                ],
+                "summary": "Export the check in / check out history of an attendee to CSV",
+                "description": "Exports all check in / check out records for a specific attendee to CSV format. Allows ordering and filtering.",
+                "operationId": "getAllAttendeeCheckInLogsCSV",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "The summit id",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "attendee_id",
+                        "in": "path",
+                        "description": "The attendee id",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "filter[]",
+                        "in": "query",
+                        "description": "Filter check in logs. Available filters: id==, action==, source==, actor_id==, client_id (==, @@, =@), created (>, <, <=, >=, ==, []), actor_email (==, @@, =@)",
+                        "required": false,
+                        "explode": true,
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    {
+                        "name": "order",
+                        "in": "query",
+                        "description": "Order by field. Valid fields: id, created, action, source, actor_email",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "CSV file",
+                        "content": {
+                            "text/csv": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Summit or attendee not found"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "description": "Forbidden"
+                    },
+                    "400": {
+                        "description": "Invalid filter or order parameter"
+                    }
+                },
+                "security": [
+                    {
+                        "summit_attendee_check_in_log_oauth2": [
+                            "http://localhost/summits/read/all"
+                        ]
+                    }
+                ],
+                "x-required-groups": [
+                    "super-admins",
+                    "administrators",
+                    "summit-front-end-administrators",
+                    "summit-registration-administrators"
+                ]
+            }
+        },
         "/api/v1/summits/{id}/attendees/all/notes": {
             "get": {
                 "tags": [
@@ -16179,6 +16471,30 @@
                         "required": true,
                         "schema": {
                             "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "expand",
+                        "in": "query",
+                        "description": "Expand relations",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "fields",
+                        "in": "query",
+                        "description": "Fields to return",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "relations",
+                        "in": "query",
+                        "description": "Relations to include",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 ],
@@ -36536,6 +36852,9 @@
                     },
                     "404": {
                         "description": "Summit or order not found"
+                    },
+                    "412": {
+                        "description": "Validation Error (order already paid, or payment configuration not set)"
                     }
                 },
                 "security": [
@@ -45749,6 +46068,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -45825,6 +46145,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -46087,6 +46408,7 @@
                 "x-authz_groups": [
                     "super-admins",
                     "administrators",
+                    "summit-front-end-administrators",
                     "track-chairs",
                     "track-chairs-admins"
                 ]
@@ -58470,6 +58792,9 @@
                     "404": {
                         "description": "Not Found"
                     },
+                    "412": {
+                        "description": "Validation Error: sponsors still hold this tier"
+                    },
                     "500": {
                         "description": "Server Error"
                     }
@@ -62042,7 +62367,7 @@
                     "Tickets"
                 ],
                 "summary": "Import ticket data from CSV",
-                "description": "Imports ticket data from a CSV file. Supported columns: id, number, attendee_email, attendee_first_name, attendee_last_name, attendee_tags, attendee_company, attendee_company_id, ticket_type_name, ticket_type_id, promo_code_id, promo_code, ticket_promo_code, badge_type_id, badge_type_name, one column per badge feature name (1/0) and one extra_question:{question name} column per order extra question (Ticket/Both usage; for list type questions use the value name/label, \"|\" separated for multi value).",
+                "description": "Imports ticket data from a CSV file. Supported columns: id, number, attendee_email, attendee_first_name, attendee_last_name, attendee_tags, attendee_company, attendee_company_id, ticket_type_name, ticket_type_id, promo_code_id, promo_code, ticket_promo_code, badge_type_id, badge_type_name, one badge_feature:{feature name} column per badge feature (1/0; bare feature name accepted for legacy CSVs) and one extra_question:{question name} column per order extra question (Ticket/Both usage; question label accepted too; for list type questions use the value name/label, \"|\" separated for multi value).",
                 "operationId": "importTicketData",
                 "parameters": [
                     {
@@ -62173,7 +62498,7 @@
                     "Tickets"
                 ],
                 "summary": "Get ticket import template",
-                "description": "Returns a CSV template for importing ticket data. Includes one column per summit badge feature name plus one extra_question:{question name} column per summit order extra question (Ticket/Both usage).",
+                "description": "Returns a CSV template for importing ticket data. Includes one badge_feature:{feature name} column per summit badge feature plus one extra_question:{question name} column per summit order extra question (Ticket/Both usage).",
                 "operationId": "getTicketImportTemplate",
                 "parameters": [
                     {
@@ -70028,6 +70353,10 @@
                             "user_external_id": {
                                 "type": "integer"
                             },
+                            "public_profile_show_bio": {
+                                "description": "Whether the member shows the bio publicly. When false, the public routes return an empty bio, gender, company, state and country.",
+                                "type": "boolean"
+                            },
                             "rsvp": {
                                 "description": "Array of RSVP IDs, full objects available when expand=rsvp",
                                 "type": "array",
@@ -77675,12 +78004,14 @@
                         "type": "integer"
                     },
                     "start_date": {
-                        "description": "Start date (Unix timestamp)",
-                        "type": "integer"
+                        "description": "Start date (Unix timestamp); set to null together with end_date on an unpublished event to clear schedule dates (summit admins only)",
+                        "type": "integer",
+                        "nullable": true
                     },
                     "end_date": {
-                        "description": "End date (Unix timestamp)",
-                        "type": "integer"
+                        "description": "End date (Unix timestamp); set to null together with start_date on an unpublished event to clear schedule dates (summit admins only)",
+                        "type": "integer",
+                        "nullable": true
                     },
                     "duration": {
                         "description": "Duration in seconds",
@@ -77809,12 +78140,14 @@
                                     "type": "integer"
                                 },
                                 "start_date": {
-                                    "description": "Start date (Unix timestamp)",
-                                    "type": "integer"
+                                    "description": "Start date (Unix timestamp); set to null with end_date on an unpublished event to clear schedule dates",
+                                    "type": "integer",
+                                    "nullable": true
                                 },
                                 "end_date": {
-                                    "description": "End date (Unix timestamp)",
-                                    "type": "integer"
+                                    "description": "End date (Unix timestamp); set to null with start_date on an unpublished event to clear schedule dates",
+                                    "type": "integer",
+                                    "nullable": true
                                 }
                             },
                             "type": "object"
@@ -81490,6 +81823,103 @@
                         "type": "object"
                     }
                 ]
+            },
+            "SummitAttendeeCheckInLog": {
+                "description": "Append-only record of a physical check-in / check-out of an attendee",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "created": {
+                        "description": "Creation timestamp (epoch)",
+                        "type": "integer",
+                        "format": "int64",
+                        "example": 1234567890
+                    },
+                    "last_edited": {
+                        "description": "Last edit timestamp (epoch)",
+                        "type": "integer",
+                        "format": "int64",
+                        "example": 1234567890
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "CHECKED_IN",
+                            "CHECKED_OUT"
+                        ],
+                        "example": "CHECKED_OUT"
+                    },
+                    "source": {
+                        "type": "string",
+                        "enum": [
+                            "ADMIN_UI",
+                            "BADGE_SCAN",
+                            "BADGE_PRINT"
+                        ],
+                        "example": "ADMIN_UI"
+                    },
+                    "reason": {
+                        "description": "Mandatory for CHECKED_OUT from ADMIN_UI",
+                        "type": "string",
+                        "example": "Left the venue",
+                        "nullable": true
+                    },
+                    "client_id": {
+                        "description": "OAuth2 client id of the access token used",
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "ip_address": {
+                        "type": "string",
+                        "example": "203.0.113.10",
+                        "nullable": true
+                    },
+                    "user_agent": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "attendee_id": {
+                        "type": "integer",
+                        "example": 123
+                    },
+                    "actor_id": {
+                        "description": "ID of the member that triggered the change",
+                        "type": "integer",
+                        "example": 456,
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "PaginatedSummitAttendeeCheckInLogsResponse": {
+                "description": "Paginated response for Summit Attendee Check In Logs",
+                "properties": {
+                    "total": {
+                        "type": "integer",
+                        "example": 100
+                    },
+                    "per_page": {
+                        "type": "integer",
+                        "example": 15
+                    },
+                    "current_page": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "last_page": {
+                        "type": "integer",
+                        "example": 7
+                    },
+                    "data": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SummitAttendeeCheckInLog"
+                        }
+                    }
+                },
+                "type": "object"
             },
             "AttendeeNoteAddRequest": {
                 "required": [
@@ -89624,6 +90054,24 @@
                     }
                 ]
             },
+            "PaginatedAdminMembersResponse": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/PaginateDataSchemaResponse"
+                    },
+                    {
+                        "properties": {
+                            "data": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/AdminMember"
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
             "PaginatedMemberCompaniesResponse": {
                 "allOf": [
                     {
@@ -90658,6 +91106,18 @@
                     }
                 }
             },
+            "summit_attendee_check_in_log_oauth2": {
+                "type": "oauth2",
+                "flows": {
+                    "authorizationCode": {
+                        "authorizationUrl": "http://localhost/oauth/authorize",
+                        "tokenUrl": "http://localhost/oauth/token",
+                        "scopes": {
+                            "http://localhost/summits/read/all": "Read All Summit Data"
+                        }
+                    }
+                }
+            },
             "summit_attendee_notes_oauth2": {
                 "type": "oauth2",
                 "flows": {
@@ -91370,6 +91830,10 @@
         {
             "name": "Summit Badge Prints",
             "description": "Summit Badge Prints"
+        },
+        {
+            "name": "Summit Attendee Check In Logs",
+            "description": "Summit Attendee Check In Logs"
         },
         {
             "name": "Attendee Notes",

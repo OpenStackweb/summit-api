@@ -13,6 +13,7 @@
  **/
 use App\Models\Foundation\Main\IGroup;
 use App\Models\ResourceServer\IAccessTokenService;
+use App\Models\ResourceServer\IApiEndpointRepository;
 use Illuminate\Support\Facades\App;
 use models\main\Group;
 use models\main\LegalAgreement;
@@ -561,6 +562,77 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         $member = json_decode($content);
         $this->assertNotNull($member);
         $this->assertEquals(self::$member->getId(), $member->id);
+    }
+
+    // GET /api/v1/members/{member_id}: action() resolves getById to the public route, so the protected one is called by its url.
+
+    public function testGetMemberByIdProtectedGivesAdminsTheEmailAndIdpId(){
+        $response = $this->call(
+            "GET",
+            "/api/v1/members/" . self::$member2->getId(),
+            [],
+            [],
+            [],
+            ["HTTP_Authorization" => " Bearer " . $this->access_token]
+        );
+
+        $this->assertResponseStatus(200);
+        $member = json_decode($response->getContent());
+        $this->assertNotNull($member);
+        $this->assertEquals(self::$member2->getId(), $member->id);
+        $this->assertEquals(self::$member2->getEmail(), $member->email);
+        $this->assertEquals(self::$member2->getUserExternalId(), $member->user_external_id);
+    }
+
+    public function testGetMemberByIdProtectedNotFound(){
+        $response = $this->call(
+            "GET",
+            "/api/v1/members/0",
+            [],
+            [],
+            [],
+            ["HTTP_Authorization" => " Bearer " . $this->access_token]
+        );
+
+        $this->assertResponseStatus(404);
+        // the controller's 404, not the framework's for a missing route
+        $this->assertEquals('Entity Not Found.', json_decode($response->getContent())->message ?? null);
+    }
+
+    public function testGetMemberByIdProtectedIsForAdminsOnly(){
+        $endpoint = App::make(IApiEndpointRepository::class)
+            ->getApiEndpointByUrlAndMethod('/api/v1/members/{member_id}', 'GET');
+        $this->assertNotNull($endpoint);
+        $groups = [];
+        foreach ($endpoint->getAuthzGroups() as $group) {
+            $groups[] = $group->getSlug();
+        }
+        sort($groups);
+        $expected = [IGroup::Administrators, IGroup::SummitAdministrators, IGroup::SuperAdmins];
+        sort($expected);
+        $this->assertEquals($expected, $groups);
+    }
+
+    public function testGetMemberByIdProtectedDeniesNonAdmins(){
+        // the persisted group is already track-chairs (setUp); the token's administrator groups are replaced too
+        self::$service = new AccessTokenServiceStub([['slug' => IGroup::TrackChairs]]);
+        App::singleton(IAccessTokenService::class, function () { return self::$service; });
+        self::$service->setUserId(self::$member->getUserExternalId());
+        self::$service->setUserExternalId(self::$member->getUserExternalId());
+        self::$service->setUserEmail(self::$member->getEmail());
+        self::$service->setUserFirstName(self::$member->getFirstName());
+        self::$service->setUserLastName(self::$member->getLastName());
+
+        $this->call(
+            "GET",
+            "/api/v1/members/" . self::$member2->getId(),
+            [],
+            [],
+            [],
+            ["HTTP_Authorization" => " Bearer " . $this->access_token]
+        );
+
+        $this->assertResponseStatus(403);
     }
 
     public function testUpdateMyMember(){

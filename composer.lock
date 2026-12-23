@@ -2207,12 +2207,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/fntechgit/base-api-utils-lv.git",
-                "reference": "ec778a40e80d5ac1c45492a77f6a831e6b13ad76"
+                "reference": "ea187267e8a9ebdb9d3c9e3c235d950ed449ed28"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/ec778a40e80d5ac1c45492a77f6a831e6b13ad76",
-                "reference": "ec778a40e80d5ac1c45492a77f6a831e6b13ad76",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/ea187267e8a9ebdb9d3c9e3c235d950ed449ed28",
+                "reference": "ea187267e8a9ebdb9d3c9e3c235d950ed449ed28",
                 "shasum": ""
             },
             "require": {
@@ -2250,7 +2250,7 @@
                 "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
                 "source": "https://github.com/fntechgit/base-api-utils-lv/tree/feature/transaction-service"
             },
-            "time": "2026-12-22T15:57:30+00:00"
+            "time": "2026-12-23T14:08:35+00:00"
         },
         {
             "name": "fruitcake/php-cors",

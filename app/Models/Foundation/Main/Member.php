@@ -2085,7 +2085,11 @@ SQL;
         if (!$this->groups->contains($group)) return;
         $this->groups->removeElement($group);
         //$group->removeMember($this);
-        $this->groupMembershipCache[trim($group->getCode())] = false;
+        // Group.Code is not unique: another attached group may still carry this code
+        $code = trim($group->getCode());
+        $this->groupMembershipCache[$code] = $this->groups->exists(
+            fn($key, Group $remaining) => trim($remaining->getCode()) === $code
+        );
     }
 
     /**

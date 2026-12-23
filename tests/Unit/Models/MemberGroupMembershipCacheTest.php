@@ -245,4 +245,26 @@ final class MemberGroupMembershipCacheTest extends TestCase
             self::$em->flush();
         }
     }
+
+    public function testRemovingAGroupKeepsMembershipHeldThroughAnotherWithTheSameCode(): void
+    {
+        $member = $this->loadMember(self::$member->getId());
+
+        // Group.Code is not unique; neither group is flushed
+        $groups = [];
+        for ($i = 0; $i < 2; $i++) {
+            $group = new Group();
+            $group->setCode(IGroup::Testers);
+            $group->setTitle(IGroup::Testers);
+            self::$em->persist($group);
+            $member->add2Group($group);
+            $groups[] = $group;
+        }
+
+        $member->removeFromGroup($groups[0]);
+        $this->assertTrue($member->isTester());
+
+        $member->removeFromGroup($groups[1]);
+        $this->assertFalse($member->isTester());
+    }
 }

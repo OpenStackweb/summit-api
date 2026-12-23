@@ -586,8 +586,14 @@ class Member extends SilverstripeBaseModel
      */
     public function setGroups($groups)
     {
+        // belongsToGroup() reads the DB, so emptying the cache would bring back the pre-flush answer
+        foreach ($this->groups as $group) {
+            $this->groupMembershipCache[trim($group->getCode())] = false;
+        }
         $this->groups = $groups;
-        $this->groupMembershipCache = [];
+        foreach ($groups as $group) {
+            $this->groupMembershipCache[trim($group->getCode())] = true;
+        }
     }
 
     /**
@@ -2057,8 +2063,10 @@ SQL;
 
 
     public function clearGroups():void{
+        foreach ($this->groups as $group) {
+            $this->groupMembershipCache[trim($group->getCode())] = false;
+        }
         $this->groups->clear();
-        $this->groupMembershipCache = [];
     }
     /**
      * @param Group $group

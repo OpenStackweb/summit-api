@@ -13,6 +13,7 @@
  **/
 
 use App\Models\Foundation\Main\IGroup;
+use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\DBAL\Logging\SQLLogger;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\main\Group;
@@ -204,5 +205,44 @@ final class MemberGroupMembershipCacheTest extends TestCase
         $member->removeFromGroup($group);
 
         $this->assertFalse($member->isOnGroup(IGroup::TrackChairs, true));
+    }
+
+    public function testClearGroupsIsVisibleBeforeAndAfterFlush(): void
+    {
+        $member = $this->loadMember(self::$member->getId());
+        $this->assertTrue($member->isOnGroup(IGroup::TrackChairs, true));
+
+        $member->clearGroups();
+        $this->assertFalse($member->isOnGroup(IGroup::TrackChairs, true));
+
+        self::$em->flush();
+        $this->assertFalse($member->isOnGroup(IGroup::TrackChairs, true));
+    }
+
+    public function testSetGroupsIsVisibleBeforeAndAfterFlush(): void
+    {
+        $member = $this->loadMember(self::$member->getId());
+        $this->assertTrue($member->isOnGroup(IGroup::TrackChairs, true));
+        $this->assertFalse($member->isTester());
+
+        $group = new Group();
+        $group->setCode(IGroup::Testers);
+        $group->setTitle(IGroup::Testers);
+        self::$em->persist($group);
+
+        try {
+            $member->setGroups(new ArrayCollection([$group]));
+            $this->assertTrue($member->isTester());
+            $this->assertFalse($member->isOnGroup(IGroup::TrackChairs, true));
+
+            self::$em->flush();
+            $this->assertTrue($member->isTester());
+            $this->assertFalse($member->isOnGroup(IGroup::TrackChairs, true));
+        } finally {
+            // the group is not part of the fixtures, so tearDown would leave it behind
+            $member->clearGroups();
+            self::$em->remove($group);
+            self::$em->flush();
+        }
     }
 }

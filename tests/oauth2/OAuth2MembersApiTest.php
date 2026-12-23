@@ -12,6 +12,8 @@
  * limitations under the License.
  **/
 use App\Models\Foundation\Main\IGroup;
+use App\Models\ResourceServer\IAccessTokenService;
+use Illuminate\Support\Facades\App;
 use models\main\Group;
 use models\main\LegalAgreement;
 use Illuminate\Support\Facades\Config;
@@ -850,5 +852,145 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
 
         // the bearer token validator refuses a request without a token as invalid_request
         $this->assertEquals(400, $response->getStatusCode(), $response->getContent());
+    }
+
+    private function getMembersWithToken(array $filter): \Illuminate\Testing\TestResponse
+    {
+        return $this->call(
+            'GET',
+            '/api/v1/members',
+            ['filter' => $filter, 'per_page' => 5],
+            [],
+            [],
+            $this->getAuthHeaders()
+        );
+    }
+
+    public function testGetMembersBySeveralIds()
+    {
+        $ids = [self::$member->getId(), self::$member2->getId()];
+
+        $response = $this->getMembersWithToken(['id==' . implode('||', $ids)]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(2, $page->total);
+        $returned = array_map(fn($m) => $m->id, $page->data);
+        sort($returned);
+        sort($ids);
+        $this->assertEquals($ids, $returned);
+    }
+
+    public function testGetMembersByOneId()
+    {
+        $response = $this->getMembersWithToken(['id==' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $this->assertEquals(self::$member2->getId(), $page->data[0]->id);
+    }
+
+    public function testGetMembersByUnknownIdIsEmpty()
+    {
+        $response = $this->getMembersWithToken(['id==999999999']);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $this->assertEquals(0, json_decode($response->getContent())->total);
+    }
+
+    public function testGetMembersByNonIntegerIdIsRejected()
+    {
+        $response = $this->getMembersWithToken(['id==abc']);
+
+        $this->assertEquals(412, $response->getStatusCode(), $response->getContent());
+        // rejected by the integer rule, not because id is an unknown filter
+        $this->assertStringNotContainsString('is not allowed', $response->getContent());
+    }
+
+    public function testGetMembersReturnsTheShowBioSettingAndTheCompanyToAdmins()
+    {
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        $response = $this->getMembersWithToken(['id==' . self::$member->getId() . '||' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $by_id = [];
+        foreach (json_decode($response->getContent())->data as $m) $by_id[$m->id] = $m;
+
+        // the test token carries the administrators group, so the admin serializer answers
+        $shown = $by_id[self::$member->getId()];
+        $hidden = $by_id[self::$member2->getId()];
+        $this->assertTrue(property_exists($shown, 'email'));
+        $this->assertTrue($shown->public_profile_show_bio);
+        $this->assertFalse($hidden->public_profile_show_bio);
+        // the admin answer does not mask the company: the caller decides with the setting
+        $this->assertEquals('Tipit', $shown->company);
+        $this->assertEquals('FNTECH', $hidden->company);
+    }
+
+    public function testGetMembersReturnsTheShowBioSettingAndTheCompanyToAServiceToken()
+    {
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+        // a client-credentials token with no user, as attendee-networking-api sends
+        App::singleton(IAccessTokenService::class, AccessTokenServiceStub2::class);
+
+        $response = $this->getMembersWithToken(['id==' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $hidden = $page->data[0];
+        // with no user on the token, only the service branch picks the admin serializer
+        $this->assertTrue(property_exists($hidden, 'email'));
+        $this->assertFalse($hidden->public_profile_show_bio);
+        $this->assertEquals('FNTECH', $hidden->company);
+    }
+
+    public function testPublicMemberLookupStillHidesTheCompanyWhenTheBioIsHidden()
+    {
+        Config::set('members.public_directory_enabled', true);
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        // no fields projection: the default public answer must not carry the setting
+        $response = $this->call(
+            'GET',
+            '/api/public/v1/members/' . self::$member2->getId(),
+            ['relations' => 'none']
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $member = json_decode($response->getContent());
+        $this->assertSame('', $member->company);
+        $this->assertFalse(property_exists($member, 'public_profile_show_bio'));
+    }
+
+    public function testPublicMemberListFiltersByIdAndHidesTheCompanyWhenTheBioIsHidden()
+    {
+        Config::set('members.public_directory_enabled', true);
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        $response = $this->call(
+            'GET',
+            '/api/public/v1/members',
+            ['filter' => ['id==' . self::$member2->getId()], 'per_page' => 5, 'relations' => 'none']
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $member = $page->data[0];
+        $this->assertEquals(self::$member2->getId(), $member->id);
+        $this->assertSame('', $member->company);
+        $this->assertFalse(property_exists($member, 'public_profile_show_bio'));
+        $this->assertFalse(property_exists($member, 'email'));
     }
 }

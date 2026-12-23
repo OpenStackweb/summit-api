@@ -139,4 +139,24 @@ final class SummitDaysWithEventsTest extends TestCase
         $this->assertSame([], $this->daysWithEvents(self::$summit));
         Cache::flush();
     }
+
+    public function testSummitWithoutBeginOrEndDateReturnsNoDaysWithTheCacheOn(): void
+    {
+        Config::set('cache_api_response.summit_dates_with_events_lifetime', 300);
+        Cache::flush();
+        $begin = self::$summit->getBeginDate();
+        $end = self::$summit->getEndDate();
+        try {
+            self::$summit->setRawBeginDate(null);
+            $this->assertSame([], self::$summit->getSummitDaysWithEvents());
+            self::$summit->setRawBeginDate($begin);
+            self::$summit->setRawEndDate(null);
+            $this->assertSame([], self::$summit->getSummitDaysWithEvents());
+        } finally {
+            self::$summit->setRawBeginDate($begin);
+            self::$summit->setRawEndDate($end);
+            Config::set('cache_api_response.summit_dates_with_events_lifetime', 0);
+            Cache::flush();
+        }
+    }
 }

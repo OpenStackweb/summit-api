@@ -16,6 +16,7 @@ use utils\DoctrineInFilterMapping;
 use utils\DoctrineNotInFilterMapping;
 use App\Models\Foundation\Main\IGroup;
 use App\Models\Foundation\Summit\IPublishableEvent;
+use App\Models\Foundation\Summit\SelectionPlan;
 use App\Repositories\SilverStripeDoctrineRepository;
 use Doctrine\ORM\Query\Expr\Join;
 use Doctrine\ORM\QueryBuilder;
@@ -25,7 +26,10 @@ use models\main\Tag;
 use models\summit\IOrderConstants;
 use models\summit\ISummitCategoryChangeStatus;
 use models\summit\ISummitEventRepository;
+use models\summit\RSVP;
+use models\summit\SummitEventAttendanceMetric;
 use models\summit\Presentation;
+use models\summit\PresentationAttendeeVote;
 use models\summit\PresentationType;
 use models\summit\Summit;
 use models\summit\SummitEvent;
@@ -778,13 +782,139 @@ SQL,
     }
 
     /**
-     * Batch-preloads the relations the event serializers read per event (tags, sponsors, and for
-     * presentations the selection status, speaker assignment order and materials), so serializing
-     * N events does not lazy-load them N times.
+     * One fetch-join per collection, so each one is initialized for every event at once.
+     * @param SummitEvent[] $events
+     */
+    private function preloadCollections(array $events): void
+    {
+        $this->fetchJoin(SummitEvent::class, 'allowed_ticket_types', $this->idsOf($events));
+
+        $presentations = array_filter($events, fn(SummitEvent $event) => $event instanceof Presentation);
+        $ids = $this->idsOf($presentations);
+        $this->fetchJoin(Presentation::class, 'comments', $ids);
+        // the answer's question and the action's type are read to filter them by selection plan
+        $this->fetchJoin(Presentation::class, 'extra_question_answers', $ids, 'question');
+        $this->fetchJoin(Presentation::class, 'actions', $ids, 'type');
+
+        // the selection plan filters answers and actions through matching() on these collections,
+        // which runs in memory once they are initialized
+        $plan_ids = [];
+        foreach ($presentations as $presentation) {
+            $plan = $presentation->getSelectionPlan();
+            if (!is_null($plan)) $plan_ids[$plan->getId()] = $plan->getId();
+        }
+        $this->fetchJoin(SelectionPlan::class, 'extra_questions', array_values($plan_ids));
+        $this->fetchJoin(SelectionPlan::class, 'allowed_presentation_action_types', array_values($plan_ids));
+    }
+
+    private function fetchJoin(string $entity, string $collection, array $ids, ?string $nested = null): void
+    {
+        if (empty($ids)) return;
+        $this->tryPreload($collection, function () use ($entity, $collection, $ids, $nested) {
+            $dql = is_null($nested) ?
+                sprintf('SELECT e, c FROM %s e LEFT JOIN e.%s c WHERE e.id IN (:ids)', $entity, $collection) :
+                sprintf('SELECT e, c, n FROM %s e LEFT JOIN e.%s c LEFT JOIN c.%s n WHERE e.id IN (:ids)', $entity, $collection, $nested);
+            $this->getEntityManager()->createQuery($dql)->setParameter('ids', $ids)->getResult();
+        });
+    }
+
+    /**
+     * One GROUP BY per count: the collections behind them can hold hundreds of rows per event, so
+     * they are not hydrated just to be counted. Current attendance is the exception, the
+     * serializer lists its rows.
+     * @param SummitEvent[] $events
+     */
+    private function preloadCounts(array $events): void
+    {
+        $ids = $this->idsOf($events);
+        if (empty($ids)) return;
+        $em = $this->getEntityManager();
+
+        $this->tryPreload('rsvp counts', function () use ($em, $events, $ids) {
+            $rows = $em->createQuery(
+                'SELECT IDENTITY(r.event) AS event_id, r.seat_type AS seat_type, COUNT(r.id) AS total FROM ' .
+                RSVP::class . ' r WHERE r.event IN (:ids) GROUP BY r.event, r.seat_type'
+            )->setParameter('ids', $ids)->getArrayResult();
+            $counts = [];
+            foreach ($rows as $row) $counts[$row['event_id']][$row['seat_type']] = (int)$row['total'];
+            foreach ($events as $event) $event->setPreloadedRSVPSeatTypeCounts($counts[$event->getId()] ?? []);
+        });
+
+        $this->tryPreload('total attendance counts', function () use ($em, $events, $ids) {
+            $counts = $this->countByEvent(SummitEventAttendanceMetric::class, 'event', $ids);
+            foreach ($events as $event) $event->setPreloadedTotalAttendanceCount($counts[$event->getId()] ?? 0);
+        });
+
+        $this->tryPreload('current attendance', function () use ($em, $events, $ids) {
+            $metrics = $em->createQuery(
+                'SELECT m FROM ' . SummitEventAttendanceMetric::class . ' m ' .
+                'WHERE m.event IN (:ids) AND m.outgress_date IS NULL ORDER BY m.created DESC'
+            )->setParameter('ids', $ids)->getResult();
+            $byEvent = [];
+            foreach ($metrics as $metric) $byEvent[$metric->getEvent()->getId()][] = $metric;
+            foreach ($events as $event) $event->setPreloadedCurrentAttendance($byEvent[$event->getId()] ?? []);
+        });
+
+        $presentations = array_filter($events, fn(SummitEvent $event) => $event instanceof Presentation);
+        if (empty($presentations)) return;
+
+        $this->tryPreload('attendee votes counts', function () use ($presentations) {
+            $counts = $this->countByEvent(PresentationAttendeeVote::class, 'presentation', $this->idsOf($presentations));
+            foreach ($presentations as $presentation) $presentation->setPreloadedAttendeeVotesCount($counts[$presentation->getId()] ?? 0);
+        });
+    }
+
+    /**
+     * @return array<int,int> event id => number of $entity rows pointing at it through $association
+     */
+    private function countByEvent(string $entity, string $association, array $ids): array
+    {
+        $rows = $this->getEntityManager()->createQuery(
+            sprintf(
+                'SELECT IDENTITY(c.%2$s) AS event_id, COUNT(c.id) AS total FROM %1$s c WHERE c.%2$s IN (:ids) GROUP BY c.%2$s',
+                $entity, $association
+            )
+        )->setParameter('ids', $ids)->getArrayResult();
+
+        return array_map('intval', array_column($rows, 'total', 'event_id'));
+    }
+
+    /**
+     * A failed preload only costs the per-event queries, so it must not fail the request.
+     */
+    private function tryPreload(string $what, callable $preload): void
+    {
+        try {
+            $preload();
+        } catch (\Exception $ex) {
+            Log::warning(sprintf('DoctrineSummitEventRepository::preloadEventRelations %s preload failed', $what), [
+                'error' => $ex->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * @param SummitEvent[] $events
+     * @return int[]
+     */
+    private function idsOf(array $events): array
+    {
+        return array_values(array_map(fn(SummitEvent $event) => $event->getId(), $events));
+    }
+
+    /**
+     * Batch-preloads the relations and counts the event serializers read per event (tags, sponsors,
+     * allowed ticket types, RSVP and attendance counts, current attendance, and for presentations
+     * the selection status, speaker assignment order, materials, comments, extra question answers,
+     * actions, attendee votes count and selection plan settings), so serializing N events does not
+     * query them N times.
      * @param SummitEvent[] $events
      */
     public function preloadEventRelations(array $events): void
     {
+        $this->preloadCollections($events);
+        $this->preloadCounts($events);
+
         $ids = array_map(fn(SummitEvent $event) => $event->getId(), $events);
 
         // Batch-preload Tag rows for every given event so the serializer's

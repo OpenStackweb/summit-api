@@ -1252,8 +1252,43 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
      * @param string $seat_type
      * @return int
      */
+    /**
+     * Counts and rows preloaded for a whole list of events by
+     * DoctrineSummitEventRepository::preloadEventRelations(). While set, the getters use them
+     * instead of querying once per event. Unannotated, so Doctrine never persists them.
+     */
+    private ?array $preloadedRSVPSeatTypeCounts = null;
+
+    private ?int $preloadedTotalAttendanceCount = null;
+
+    private ?array $preloadedCurrentAttendance = null;
+
+    /**
+     * @param array<string,int> $counts seat type => RSVP count; a missing seat type counts as zero
+     */
+    public function setPreloadedRSVPSeatTypeCounts(array $counts): void
+    {
+        $this->preloadedRSVPSeatTypeCounts = $counts;
+    }
+
+    public function setPreloadedTotalAttendanceCount(int $count): void
+    {
+        $this->preloadedTotalAttendanceCount = $count;
+    }
+
+    /**
+     * @param SummitEventAttendanceMetric[] $metrics attendance without outgress date, newest first
+     */
+    public function setPreloadedCurrentAttendance(array $metrics): void
+    {
+        $this->preloadedCurrentAttendance = $metrics;
+    }
+
     public function getRSVPSeatTypeCount(string $seat_type): int
     {
+        if ($this->preloadedRSVPSeatTypeCounts !== null)
+            return $this->preloadedRSVPSeatTypeCounts[$seat_type] ?? 0;
+
         $criteria = Criteria::create();
         $criteria = $criteria->where(Criteria::expr()->eq('seat_type', $seat_type));
         return $this->rsvp->matching($criteria)->count();
@@ -1341,6 +1376,7 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
         }
         if ($this->rsvp->contains($rsvp)) return;
         $this->rsvp->add($rsvp);
+        $this->preloadedRSVPSeatTypeCounts = null;
         $rsvp->setEvent($this);
     }
 
@@ -1470,7 +1506,7 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
      */
     public function getTotalAttendanceCount(): int
     {
-        return $this->attendance_metrics->count();
+        return $this->preloadedTotalAttendanceCount ?? $this->attendance_metrics->count();
     }
 
     public function getAttendance()
@@ -1483,6 +1519,8 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
      */
     public function getCurrentAttendanceCount(): int
     {
+        if ($this->preloadedCurrentAttendance !== null) return count($this->preloadedCurrentAttendance);
+
         $criteria = Criteria::create();
         $criteria = $criteria->where(Criteria::expr()->isNull('outgress_date'));
         return $this->attendance_metrics->matching($criteria)->count();
@@ -1490,6 +1528,8 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
 
     public function getCurrentAttendance()
     {
+        if ($this->preloadedCurrentAttendance !== null) return $this->preloadedCurrentAttendance;
+
         $criteria = Criteria::create();
         $criteria = $criteria->where(Criteria::expr()->isNull('outgress_date'));
         $criteria = $criteria->orderBy(['created' => Criteria::DESC]);

@@ -1013,6 +1013,14 @@ class Presentation extends SummitEvent implements IPublishableEventWithSpeakerCo
      */
     private ?array $preloadedSessionSelections = null;
 
+    /** @var int|null all-time attendee votes, preloaded for a whole list of events */
+    private ?int $preloadedAttendeeVotesCount = null;
+
+    public function setPreloadedAttendeeVotesCount(int $count): void
+    {
+        $this->preloadedAttendeeVotesCount = $count;
+    }
+
     /** @var string|null memoized result of getSelectionStatus() within a request */
     private ?string $memoizedSelectionStatus = null;
 
@@ -2189,6 +2197,10 @@ class Presentation extends SummitEvent implements IPublishableEventWithSpeakerCo
      */
     public function getAttendeeVotesCount($begin_voting_date = null, $end_voting_date = null): int
     {
+        // the preloaded count covers all votes, so it only answers a call without a date range
+        if ($this->preloadedAttendeeVotesCount !== null && $begin_voting_date == null && $end_voting_date == null)
+            return $this->preloadedAttendeeVotesCount;
+
         return $this->getVotesRange($begin_voting_date, $end_voting_date)->count();
     }
 
@@ -2210,6 +2222,7 @@ class Presentation extends SummitEvent implements IPublishableEventWithSpeakerCo
         $vote = new PresentationAttendeeVote($attendee, $this);
 
         $this->attendees_votes->add($vote);
+        $this->preloadedAttendeeVotesCount = null;
 
         return $vote;
     }
@@ -2228,6 +2241,7 @@ class Presentation extends SummitEvent implements IPublishableEventWithSpeakerCo
             throw new ValidationException(sprintf("Vote not found."));
 
         $this->attendees_votes->removeElement($vote);
+        $this->preloadedAttendeeVotesCount = null;
         $attendee->removePresentationVote($vote);
         $vote->clearVoter();
         $vote->clearPresentation();

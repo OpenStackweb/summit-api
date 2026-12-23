@@ -377,6 +377,33 @@ final class OAuth2SummitSubmittersApiTest extends ProtectedApiTestCase
         $this->assertResponseStatus(200);
     }
 
+    public function testExportSubmittersDoesNotAddTheShowBioColumn()
+    {
+        $submitter = $this->seedActivitiesCountScenario();
+
+        $headers = [
+            "HTTP_Authorization" => " Bearer " . $this->access_token,
+            "CONTENT_TYPE" => "application/json"
+        ];
+
+        $response = $this->action(
+            "GET",
+            "OAuth2SummitSubmittersApiController@getAllBySummitCSV",
+            ['id' => self::$summit->getId(), 'filter' => ['id==' . $submitter->getId()]],
+            [],
+            [],
+            [],
+            $headers
+        );
+
+        $this->assertResponseStatus(200);
+        $columns = explode(',', strtok($response->getContent(), PHP_EOL));
+        // the export carries the admin member fields ...
+        $this->assertContains('user_external_id', $columns);
+        // ... but not the show-bio setting the member list returns
+        $this->assertNotContains('public_profile_show_bio', $columns);
+    }
+
     public function testSendSpeakersBulkEmail() {
         $params = [
             'id' => self::$summit->getId(),

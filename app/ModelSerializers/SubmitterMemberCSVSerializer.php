@@ -41,6 +41,8 @@ final class SubmitterMemberCSVSerializer extends AdminMemberSerializer
         if(!$submitter instanceof Member) return [];
 
         $values = parent::serialize($expand, $fields, $relations, $params);
+        // AdminMemberSerializer returns this for the member list; the submitters export keeps its columns as they were
+        unset($values['public_profile_show_bio']);
 
         $summit  = $params['summit'] ?? null;
 

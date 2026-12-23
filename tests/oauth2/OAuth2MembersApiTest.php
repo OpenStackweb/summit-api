@@ -12,6 +12,8 @@
  * limitations under the License.
  **/
 use App\Models\Foundation\Main\IGroup;
+use App\Models\ResourceServer\IAccessTokenService;
+use Illuminate\Support\Facades\App;
 use models\main\Group;
 use models\main\LegalAgreement;
 use Illuminate\Support\Facades\Config;
@@ -929,7 +931,47 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         $this->assertEquals('FNTECH', $hidden->company);
     }
 
+    public function testGetMembersReturnsTheShowBioSettingAndTheCompanyToAServiceToken()
+    {
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+        // a client-credentials token with no user, as attendee-networking-api sends
+        App::singleton(IAccessTokenService::class, AccessTokenServiceStub2::class);
+
+        $response = $this->getMembersWithToken(['id==' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $hidden = $page->data[0];
+        // with no user on the token, only the service branch picks the admin serializer
+        $this->assertTrue(property_exists($hidden, 'email'));
+        $this->assertFalse($hidden->public_profile_show_bio);
+        $this->assertEquals('FNTECH', $hidden->company);
+    }
+
     public function testPublicMemberLookupStillHidesTheCompanyWhenTheBioIsHidden()
+    {
+        Config::set('members.public_directory_enabled', true);
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        // no fields projection: the default public answer must not carry the setting
+        $response = $this->call(
+            'GET',
+            '/api/public/v1/members/' . self::$member2->getId(),
+            ['relations' => 'none']
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $member = json_decode($response->getContent());
+        $this->assertSame('', $member->company);
+        $this->assertFalse(property_exists($member, 'public_profile_show_bio'));
+    }
+
+    public function testPublicMemberListFiltersByIdAndHidesTheCompanyWhenTheBioIsHidden()
     {
         Config::set('members.public_directory_enabled', true);
         self::$member2->setPublicProfileShowBio(false);
@@ -938,13 +980,17 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
 
         $response = $this->call(
             'GET',
-            '/api/public/v1/members/' . self::$member2->getId(),
-            ['fields' => 'id,company', 'relations' => 'none']
+            '/api/public/v1/members',
+            ['filter' => ['id==' . self::$member2->getId()], 'per_page' => 5, 'relations' => 'none']
         );
 
         $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
-        $member = json_decode($response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $member = $page->data[0];
+        $this->assertEquals(self::$member2->getId(), $member->id);
         $this->assertSame('', $member->company);
         $this->assertFalse(property_exists($member, 'public_profile_show_bio'));
+        $this->assertFalse(property_exists($member, 'email'));
     }
 }

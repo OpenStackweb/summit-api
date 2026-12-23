@@ -2593,11 +2593,18 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Successful operation",
+                        "description": "Successful operation. Service tokens and admins get AdminMember items; other callers get Member items.",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/PaginatedMembersResponse"
+                                    "oneOf": [
+                                        {
+                                            "$ref": "#/components/schemas/PaginatedMembersResponse"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/PaginatedAdminMembersResponse"
+                                        }
+                                    ]
                                 }
                             }
                         }
@@ -90040,6 +90047,24 @@
                                 "type": "array",
                                 "items": {
                                     "$ref": "#/components/schemas/Member"
+                                }
+                            }
+                        },
+                        "type": "object"
+                    }
+                ]
+            },
+            "PaginatedAdminMembersResponse": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/PaginateDataSchemaResponse"
+                    },
+                    {
+                        "properties": {
+                            "data": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/AdminMember"
                                 }
                             }
                         },

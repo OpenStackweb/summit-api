@@ -14,12 +14,22 @@
 
 use App\Http\Middleware\Doctrine\QueryTimingCollector;
 use App\Models\Foundation\Main\IGroup;
+use App\Models\Foundation\Summit\ExtraQuestions\SummitSelectionPlanExtraQuestionType;
 use Illuminate\Support\Facades\App;
 use models\main\Member;
 use LaravelDoctrine\ORM\Facades\Registry;
 use models\oauth2\IResourceServerContext;
+use models\summit\PresentationAction;
+use models\summit\PresentationActionType;
+use models\summit\PresentationAttendeeVote;
+use models\summit\PresentationExtraQuestionAnswer;
+use models\summit\RSVP;
 use models\summit\Summit;
+use models\summit\SummitAttendee;
 use models\summit\SummitEvent;
+use models\summit\SummitEventAttendanceMetric;
+use models\summit\SummitPresentationComment;
+use models\summit\SummitTicketType;
 use models\utils\SilverstripeBaseModel;
 use ModelSerializers\SerializerRegistry;
 
@@ -27,14 +37,14 @@ use ModelSerializers\SerializerRegistry;
  * Class OAuth2SummitScheduleQueryCountTest
  *
  * GET /summits/{id}/members/me/schedule and GET /summits/{id}/attendees/me/schedule serialize every
- * event of the schedule. The relations the schedule preloads for the whole set of events (tags,
- * sponsors, presentation materials and selection status) and the event rows themselves must not be
+ * event of the schedule. The relations and counts the schedule preloads for the whole set of events
+ * (tags, sponsors, presentation materials, selection status, comments, extra question answers,
+ * actions, allowed ticket types, RSVP, votes and attendance) and the event rows themselves must not be
  * queried once per event: the statements that touch those tables must be the same for a schedule of
  * 10 events and one of 20. The statements are captured off the connection, and the identity map is
  * cleared before each request so the events are loaded the way a real request loads them.
  *
- * Other per-event queries exist (speakers collection, attendance, RSVP, votes, group checks of the
- * current user). They belong to other tickets, so the count of every statement is deliberately not
+ * Other per-event queries exist (speakers collection, group checks of the current user). They belong to other tickets, so the count of every statement is deliberately not
  * asserted.
  */
 class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
@@ -59,7 +69,24 @@ class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
         'SummitSelectedPresentation',
     ];
 
-    private const Relations = 'sponsors,tags,location,track,type,speakers,slides,links,videos,media_uploads';
+    /**
+     * Tables behind the remaining preloads. Some of them are reached through a join (subclass or
+     * join table), so a statement counts when it names the table anywhere in its FROM or JOINs.
+     */
+    private const PreloadedJoinedTables = [
+        'SummitPresentationComment',
+        'PresentationExtraQuestionAnswer',
+        'PresentationAction',
+        'SummitTicketType',
+        'RSVP',
+        'PresentationAttendeeVote',
+        'SummitEventAttendanceMetric',
+        'SummitSelectionPlanExtraQuestionType_SelectionPlan',
+        'PresentationActionType_SelectionPlan',
+    ];
+
+    private const Relations = 'sponsors,tags,location,track,type,speakers,slides,links,videos,media_uploads,'
+        . 'public_comments,extra_questions,actions,allowed_ticket_types,current_attendance';
 
     protected function setUp(): void
     {
@@ -112,11 +139,67 @@ class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
             if ($scheduled >= $count) break;
             $event = self::$em->find(SummitEvent::class, $presentation->getId());
             if (is_null($event) || !$event->isPublished()) continue;
-            if (!$member->isOnSchedule($event)) $member->add2Schedule($event);
+            if (!$member->isOnSchedule($event)) {
+                $member->add2Schedule($event);
+                $this->seedRelations($event, $member);
+            }
             $scheduled++;
         }
         self::$em->flush();
         $this->assertSame($count, $scheduled, 'precondition: the fixture has enough published events');
+    }
+
+    /**
+     * Gives the event at least one row in every relation and count the schedule preloads, plus rows
+     * that must be filtered out (private comment, closed attendance), so the payload comparison
+     * does not compare empty values.
+     */
+    private function seedRelations(SummitEvent $event, Member $member): void
+    {
+        $attendee = self::$em->getRepository(SummitAttendee::class)->findOneBy(['member' => $member]);
+        $this->assertNotNull($attendee, 'precondition: the fixture member is an attendee');
+
+        foreach ([true, false] as $is_public) {
+            $comment = new SummitPresentationComment();
+            $comment->setBody('comment');
+            $comment->setIsPublic($is_public);
+            $comment->setCreator($member);
+            $comment->setPresentation($event);
+            self::$em->persist($comment);
+        }
+
+        $question_id = self::$default_selection_plan->getExtraQuestions()->first()->getQuestionType()->getId();
+        $answer = new PresentationExtraQuestionAnswer();
+        $answer->setQuestion(self::$em->find(SummitSelectionPlanExtraQuestionType::class, $question_id));
+        $answer->setValue('answer');
+        $answer->setPresentation($event);
+        self::$em->persist($answer);
+
+        $action = new PresentationAction();
+        $action->setType(self::$em->find(PresentationActionType::class, self::$default_presentation_action_type->getId()));
+        $action->setPresentation($event);
+        self::$em->persist($action);
+
+        $event->addAllowedTicketType(self::$em->find(SummitTicketType::class, self::$default_ticket_type->getId()));
+
+        foreach ([RSVP::SeatTypeRegular, RSVP::SeatTypeWaitList] as $seat_type) {
+            $rsvp = new RSVP();
+            $rsvp->setOwner($member);
+            $rsvp->setEvent($event);
+            $rsvp->setSeatType($seat_type);
+            self::$em->persist($rsvp);
+        }
+
+        self::$em->persist(new PresentationAttendeeVote($attendee, $event));
+
+        foreach ([false, true] as $left) {
+            $metric = new SummitEventAttendanceMetric();
+            $metric->setEvent($event);
+            $metric->setMember($member);
+            $metric->setIngressDate(new \DateTime('now', new \DateTimeZone('UTC')));
+            if ($left) $metric->setOutgressDate(new \DateTime('now', new \DateTimeZone('UTC')));
+            self::$em->persist($metric);
+        }
     }
 
     /**
@@ -190,6 +273,10 @@ class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
         foreach (self::PreloadedTables as $table) {
             if (($small[$table] ?? 0) !== ($big[$table] ?? 0)) $scaling[$table] = [$small[$table] ?? 0, $big[$table] ?? 0];
         }
+        foreach (self::PreloadedJoinedTables as $table) {
+            $mentions = fn(array $statements) => count(preg_grep('/\b(FROM|JOIN)\s+`?' . $table . '\b/i', $statements));
+            if ($mentions($small_sql) !== $mentions($big_sql)) $scaling[$table] = [$mentions($small_sql), $mentions($big_sql)];
+        }
         return $scaling;
     }
 
@@ -252,6 +339,34 @@ class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
     }
 
     /**
+     * Statements that read attendance rows, as opposed to only counting them.
+     */
+    private function attendanceRowLoads(array $statements): array
+    {
+        return array_values(array_filter(
+            preg_grep('/\bSummitEventAttendanceMetric\b/', $statements),
+            fn(string $sql) => !preg_match('/\bCOUNT\s*\(/i', $sql)
+        ));
+    }
+
+    public function testAttendanceRowsAreOnlyLoadedWhenCurrentAttendanceIsSerialized(): void
+    {
+        $action = "OAuth2SummitMembersApiController@getMemberScheduleSummitEvents";
+        $params = ['id' => self::$summit->getId(), 'member_id' => 'me'];
+        $this->fillSchedule(self::SmallSchedule);
+
+        [, $without, $without_sql] = $this->requestSchedule($action, $params, ['relations' => 'tags']);
+        $this->assertSame(1, $without['data'][0]['current_attendance_count']);
+        $this->assertSame([], $this->attendanceRowLoads($without_sql));
+
+        foreach ([['relations' => 'current_attendance'], ['expand' => 'current_attendance']] as $query) {
+            [, $with, $with_sql] = $this->requestSchedule($action, $params, $query);
+            $this->assertCount(1, $with['data'][0]['current_attendance']);
+            $this->assertCount(1, $this->attendanceRowLoads($with_sql), json_encode($query));
+        }
+    }
+
+    /**
      * The schedule of the fixture member serialized the way the endpoints did before the batch
      * preloads: row by row, with nothing preloaded, so every relation is lazy-loaded per event.
      * @return array[]
@@ -282,6 +397,13 @@ class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
         foreach (['id', 'tags', 'sponsors', 'speakers', 'media_uploads'] as $key) {
             $this->assertArrayHasKey($key, $event);
         }
+        foreach (['public_comments', 'extra_questions', 'actions', 'allowed_ticket_types', 'current_attendance'] as $key) {
+            $this->assertCount(1, $event[$key], $key);
+        }
+        foreach (['rsvp_regular_count', 'rsvp_wait_count', 'attendee_votes_count', 'current_attendance_count'] as $key) {
+            $this->assertSame(1, $event[$key], $key);
+        }
+        $this->assertSame(2, $event['attendance_count']);
     }
 
     public function testMemberSchedulePayloadIsTheSameAsWithoutPreloads(): void

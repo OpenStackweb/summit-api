@@ -69,6 +69,16 @@ class AssignedSelectionPlanExtraQuestionType
         return $this->question_type;
     }
 
+    /**
+     * Accessor for Criteria::expr()->eq('question_type', ...). On an initialized collection
+     * matching() filters in memory and looks for "get" + the field name; without this method the
+     * call falls into __call(), which returns null, and no question matches.
+     */
+    public function getQuestion_type(): ?SummitSelectionPlanExtraQuestionType
+    {
+        return $this->question_type;
+    }
+
     public function setQuestionType(SummitSelectionPlanExtraQuestionType $question):void{
         $this->question_type = $question;
     }

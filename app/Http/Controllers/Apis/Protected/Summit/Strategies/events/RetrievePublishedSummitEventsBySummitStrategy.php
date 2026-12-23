@@ -22,15 +22,6 @@ use utils\FilterParser;
 class RetrievePublishedSummitEventsBySummitStrategy extends RetrieveAllSummitEventsBySummitStrategy
 {
     /**
-     * @return array
-     */
-    protected function getValidFilters()
-    {
-        $valid_filters = parent::getValidFilters();
-        return $valid_filters;
-    }
-
-    /**
      * @return null|Filter
      */
     protected function buildFilter()

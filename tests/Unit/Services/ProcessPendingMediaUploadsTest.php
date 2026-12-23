@@ -15,6 +15,7 @@
 use App\Models\Foundation\Summit\Repositories\IPendingMediaUploadRepository;
 use App\Services\Utils\Exceptions\UnacquiredLockException;
 use App\Services\Utils\ILockManagerService;
+use Doctrine\ORM\EntityNotFoundException;
 use libs\utils\ICacheService;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Facade;
@@ -528,6 +529,55 @@ class ProcessPendingMediaUploadsTest extends TestCase
         $stats = $service->processPendingMediaUploads(3);
 
         $this->assertEquals(2, $stats['errors']);
+    }
+
+    /**
+     * Staff can delete an upload after the batch was queried; loading its proxy then throws. Only
+     * that row is skipped: the rows after it and the cleanup still run.
+     */
+    public function testUploadDeletedDuringTheRunDoesNotAbortTheBatch(): void
+    {
+        $pendingRepo = Mockery::mock(IPendingMediaUploadRepository::class);
+        $txService = Mockery::mock(ITransactionService::class);
+        $summitRepository = Mockery::mock(ISummitRepository::class);
+        $summitRepository->shouldReceive('getById')->with(999)->andReturn(null);
+
+        $deletedMediaUpload = Mockery::mock(PresentationMediaUpload::class);
+        $deletedMediaUpload->shouldReceive('getPresentation')->andThrow(new EntityNotFoundException('media upload 1 was not found'));
+
+        $deleted = Mockery::mock(PendingMediaUpload::class);
+        $deleted->shouldReceive('getId')->andReturn(1);
+        $deleted->shouldReceive('getMediaUpload')->andReturn($deletedMediaUpload);
+        $deleted->shouldReceive('getAttempts')->andReturn(0);
+        $deleted->shouldNotReceive('setStatus');
+        $deleted->shouldNotReceive('incrementAttempts');
+        $deleted->shouldNotReceive('setErrorMessage');
+
+        $next = Mockery::mock(PendingMediaUpload::class);
+        $next->shouldReceive('getId')->andReturn(2);
+        $next->shouldReceive('getMediaUpload')->andReturn($this->mediaUploadMock(202));
+        $next->shouldReceive('getFileName')->andReturn('deck.pptx');
+        $next->shouldReceive('getAttempts')->andReturnValues([0, 1]);
+        // the row IS attempted: marked Processing, then fails on the missing summit
+        $next->shouldReceive('setStatus')->with(PendingMediaUpload::STATUS_PROCESSING)->once();
+        $next->shouldReceive('incrementAttempts')->once();
+        $next->shouldReceive('getSummitId')->andReturn(999);
+        $next->shouldReceive('setErrorMessage')->once()->with(Mockery::pattern('/Summit 999 not found/'));
+
+        $pendingRepo->shouldReceive('resetStuckProcessingRows')->once()->andReturn(0);
+        $pendingRepo->shouldReceive('getPendingUploads')->once()->andReturn([$deleted, $next]);
+        $pendingRepo->shouldReceive('deleteCompletedOlderThan')->once()->with(7, 1000)->andReturn(0);
+
+        $txService->shouldReceive('transaction')->andReturnUsing(function ($callback) {
+            return $callback();
+        });
+
+        $service = $this->createServiceWithDeps($pendingRepo, $txService, $summitRepository);
+
+        $stats = $service->processPendingMediaUploads(3);
+
+        $this->assertEquals(0, $stats['processed']);
+        $this->assertEquals(1, $stats['errors']);
     }
 
     /**

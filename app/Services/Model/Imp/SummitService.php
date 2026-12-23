@@ -4514,7 +4514,13 @@ final class SummitService
                 // original's files or writes a clone's. If a copy is running, leave this row untouched
                 // for the next run, so the staff file is written after the copy and never overwritten
                 // by it or read half-written.
-                $presentation = $pending_upload->getMediaUpload()->getPresentation();
+                try {
+                    // lazy proxy: throws if staff deleted the upload after the batch was queried
+                    $presentation = $pending_upload->getMediaUpload()->getPresentation();
+                } catch (\Exception $load_ex) {
+                    Log::warning(sprintf("SummitService::processPendingMediaUploads upload ID %s skipped, its media upload could not be loaded: %s", $upload_id, $load_ex->getMessage()));
+                    continue;
+                }
                 if (is_null($presentation)) {
                     // no presentation means no valid path to write to; leave the row untouched
                     Log::warning(sprintf("SummitService::processPendingMediaUploads upload ID %s skipped, media upload %s has no presentation", $upload_id, $pending_upload->getMediaUpload()->getId()));
@@ -4780,7 +4786,13 @@ final class SummitService
         } finally {
             unset(self::$held_media_upload_lock_tokens[$target_lock]);
             foreach (array_reverse($held) as [$lock_name, $token]) {
-                $this->lock_service->releaseLock($lock_name, $token);
+                try {
+                    $this->lock_service->releaseLock($lock_name, $token);
+                } catch (\Throwable $release_ex) {
+                    // the lock expires on its own; never let it keep the other one held or fail a finished copy
+                    Log::error(sprintf("SummitService::copyClonedMediaUploadFiles could not release storage lock %s: %s", $lock_name, $release_ex->getMessage()));
+                    Log::error($release_ex);
+                }
             }
         }
     }

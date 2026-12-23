@@ -602,6 +602,42 @@ class CopyClonedMediaUploadFilesJobTest extends TestCase
     }
 
     /**
+     * A source lock that cannot be released expires on its own; it must not keep the clone's
+     * location locked, nor fail a copy whose files are already in place.
+     */
+    public function testHandleReleasesTargetLockWhenSourceReleaseFails(): void
+    {
+        [$source, $target] = $this->makePair();
+        $this->seedSource($source);
+        $source_lock = SummitService::mediaUploadStorageLockName(self::$original->getId(), 'deck.pptx');
+        $target_lock = SummitService::mediaUploadStorageLockName(self::$clonePresentation->getId(), 'deck.pptx');
+
+        $locks = App::make(ILockManagerService::class);
+        $source_token = null;
+        $failing = \Mockery::mock(ILockManagerService::class);
+        $failing->shouldReceive('acquireLock')->twice()->andReturnUsing(fn ($name, $lifetime) => $locks->acquireLock($name, $lifetime));
+        $failing->shouldReceive('releaseLock')->twice()->andReturnUsing(function ($name, $token) use ($locks, $source_lock, &$source_token) {
+            if ($name === $source_lock) {
+                $source_token = $token;
+                throw new \RuntimeException('READONLY You can\'t write against a read only replica.');
+            }
+            $locks->releaseLock($name, $token);
+        });
+        App::instance(ILockManagerService::class, $failing);
+        App::forgetInstance(ISummitService::class);
+
+        try {
+            $this->runJob($this->makeJob($source->getId(), $target->getId()));
+        } finally {
+            if (!is_null($source_token)) $locks->releaseLock($source_lock, $source_token);
+        }
+
+        $this->assertSame('private-bytes', Storage::disk('local')->get($target->getRelativePath(IStorageTypesConstants::PrivateType)));
+        $token = $locks->acquireLock($target_lock, 60);
+        $locks->releaseLock($target_lock, $token);
+    }
+
+    /**
      * A re-upload of the original under a new name leaves the cloned file in storage beside the new
      * one. The clone's record still says deck.pptx, so it must get deck.pptx's bytes.
      */

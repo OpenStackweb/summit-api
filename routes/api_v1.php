@@ -1258,6 +1258,7 @@ Route::group(array('prefix' => 'summits'), function () {
         Route::group(['prefix' => 'sponsors'], function () {
             Route::get('', ['middleware' => 'auth.user', 'uses' => 'OAuth2SummitSponsorApiController@getAllBySummit']);
             Route::post('', ['middleware' => 'auth.user', 'uses' => 'OAuth2SummitSponsorApiController@add']);
+            Route::post('csv', ['middleware' => 'auth.user', 'uses' => 'OAuth2SummitSponsorApiController@import']);
             Route::group(['prefix' => 'all'], function () {
                 Route::group(['prefix' => 'extra-questions'], function () {
                     Route::get('metadata', ['middleware' => 'auth.user', 'uses' => 'OAuth2SummitSponsorApiController@getMetadata']);

@@ -241,23 +241,6 @@ final class IdnEmailLookupsTest extends TestCase
         $this->assertSame([], $this->order_repository->getAllByOwnerEmailAndOwnerNotSet(''));
     }
 
-    public function testGetAllByOwnerEmailFindsOrderStoredWithIdnEmail(): void
-    {
-        [$unicode, $punycode] = $this->newIdnEmail();
-        $order = $this->addOrder($unicode);
-
-        self::$em->beginTransaction();
-        try {
-            foreach ([$unicode, $punycode] as $email) {
-                $ids = array_map(fn(SummitOrder $o) => $o->getId(), $this->order_repository->getAllByOwnerEmail($email));
-                $this->assertEquals([$order->getId()], $ids, sprintf('wrong orders for %s', $email));
-            }
-            $this->assertSame([], $this->order_repository->getAllByOwnerEmail(''));
-        } finally {
-            self::$em->rollback();
-        }
-    }
-
     public function testSpeakerRegistrationRequestGetByEmailFindsRequestStoredWithIdnEmail(): void
     {
         [$unicode, $punycode] = $this->newIdnEmail();

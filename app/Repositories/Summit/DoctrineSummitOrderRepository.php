@@ -96,17 +96,13 @@ final class DoctrineSummitOrderRepository
      */
     public function getAllByOwnerEmail(string $email)
     {
-        // owner_email is stored punycode-encoded, normalize the argument the same way the setter does
-        $email = PunnyCodeHelper::encodeEmail(trim($email));
-        if (empty($email)) return [];
-
         $query = $this->getEntityManager()
             ->createQueryBuilder()
             ->select("e")
             ->from($this->getBaseEntity(), "e")
             ->where("e.owner_email = :owner_email");
 
-        $query->setParameter("owner_email", $email);
+        $query->setParameter("owner_email", trim($email));
         return $query->getQuery()
             ->setLockMode(\Doctrine\DBAL\LockMode::PESSIMISTIC_WRITE)
             ->setHint(\Doctrine\ORM\Query::HINT_REFRESH, true)

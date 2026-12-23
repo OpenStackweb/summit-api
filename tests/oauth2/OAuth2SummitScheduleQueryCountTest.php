@@ -339,6 +339,34 @@ class OAuth2SummitScheduleQueryCountTest extends ProtectedApiTestCase
     }
 
     /**
+     * Statements that read attendance rows, as opposed to only counting them.
+     */
+    private function attendanceRowLoads(array $statements): array
+    {
+        return array_values(array_filter(
+            preg_grep('/\bSummitEventAttendanceMetric\b/', $statements),
+            fn(string $sql) => !preg_match('/\bCOUNT\s*\(/i', $sql)
+        ));
+    }
+
+    public function testAttendanceRowsAreOnlyLoadedWhenCurrentAttendanceIsSerialized(): void
+    {
+        $action = "OAuth2SummitMembersApiController@getMemberScheduleSummitEvents";
+        $params = ['id' => self::$summit->getId(), 'member_id' => 'me'];
+        $this->fillSchedule(self::SmallSchedule);
+
+        [, $without, $without_sql] = $this->requestSchedule($action, $params, ['relations' => 'tags']);
+        $this->assertSame(1, $without['data'][0]['current_attendance_count']);
+        $this->assertSame([], $this->attendanceRowLoads($without_sql));
+
+        foreach ([['relations' => 'current_attendance'], ['expand' => 'current_attendance']] as $query) {
+            [, $with, $with_sql] = $this->requestSchedule($action, $params, $query);
+            $this->assertCount(1, $with['data'][0]['current_attendance']);
+            $this->assertCount(1, $this->attendanceRowLoads($with_sql), json_encode($query));
+        }
+    }
+
+    /**
      * The schedule of the fixture member serialized the way the endpoints did before the batch
      * preloads: row by row, with nothing preloaded, so every relation is lazy-loaded per event.
      * @return array[]

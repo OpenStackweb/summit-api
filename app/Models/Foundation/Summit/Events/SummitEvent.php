@@ -1261,7 +1261,9 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
 
     private ?int $preloadedTotalAttendanceCount = null;
 
-    private ?array $preloadedCurrentAttendance = null;
+    private ?int $preloadedCurrentAttendanceCount = null;
+
+    private ?\Closure $currentAttendanceLoader = null;
 
     /**
      * @param array<string,int> $counts seat type => RSVP count; a missing seat type counts as zero
@@ -1277,11 +1279,14 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
     }
 
     /**
-     * @param SummitEventAttendanceMetric[] $metrics attendance without outgress date, newest first
+     * @param int $count attendance without outgress date
+     * @param \Closure $loader fn(int $event_id): ?array, those rows newest first, loaded for the
+     * whole list on its first call; null if they could not be loaded
      */
-    public function setPreloadedCurrentAttendance(array $metrics): void
+    public function setPreloadedCurrentAttendance(int $count, \Closure $loader): void
     {
-        $this->preloadedCurrentAttendance = $metrics;
+        $this->preloadedCurrentAttendanceCount = $count;
+        $this->currentAttendanceLoader = $loader;
     }
 
     public function getRSVPSeatTypeCount(string $seat_type): int
@@ -1519,7 +1524,7 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
      */
     public function getCurrentAttendanceCount(): int
     {
-        if ($this->preloadedCurrentAttendance !== null) return count($this->preloadedCurrentAttendance);
+        if ($this->preloadedCurrentAttendanceCount !== null) return $this->preloadedCurrentAttendanceCount;
 
         $criteria = Criteria::create();
         $criteria = $criteria->where(Criteria::expr()->isNull('outgress_date'));
@@ -1528,7 +1533,10 @@ class SummitEvent extends SilverstripeBaseModel implements IPublishableEvent
 
     public function getCurrentAttendance()
     {
-        if ($this->preloadedCurrentAttendance !== null) return $this->preloadedCurrentAttendance;
+        if ($this->currentAttendanceLoader !== null) {
+            $metrics = ($this->currentAttendanceLoader)($this->getId());
+            if ($metrics !== null) return $metrics;
+        }
 
         $criteria = Criteria::create();
         $criteria = $criteria->where(Criteria::expr()->isNull('outgress_date'));

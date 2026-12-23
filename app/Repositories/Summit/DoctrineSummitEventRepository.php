@@ -820,8 +820,7 @@ SQL,
 
     /**
      * One GROUP BY per count: the collections behind them can hold hundreds of rows per event, so
-     * they are not hydrated just to be counted. Current attendance is the exception, the
-     * serializer lists its rows.
+     * they are not hydrated just to be counted.
      * @param SummitEvent[] $events
      */
     private function preloadCounts(array $events): void
@@ -845,14 +844,10 @@ SQL,
             foreach ($events as $event) $event->setPreloadedTotalAttendanceCount($counts[$event->getId()] ?? 0);
         });
 
-        $this->tryPreload('current attendance', function () use ($em, $events, $ids) {
-            $metrics = $em->createQuery(
-                'SELECT m FROM ' . SummitEventAttendanceMetric::class . ' m ' .
-                'WHERE m.event IN (:ids) AND m.outgress_date IS NULL ORDER BY m.created DESC'
-            )->setParameter('ids', $ids)->getResult();
-            $byEvent = [];
-            foreach ($metrics as $metric) $byEvent[$metric->getEvent()->getId()][] = $metric;
-            foreach ($events as $event) $event->setPreloadedCurrentAttendance($byEvent[$event->getId()] ?? []);
+        $this->tryPreload('current attendance counts', function () use ($events, $ids) {
+            $counts = $this->countByEvent(SummitEventAttendanceMetric::class, 'event', $ids, 'c.outgress_date IS NULL');
+            $loader = $this->currentAttendanceLoader(array_keys($counts));
+            foreach ($events as $event) $event->setPreloadedCurrentAttendance($counts[$event->getId()] ?? 0, $loader);
         });
 
         $presentations = array_filter($events, fn(SummitEvent $event) => $event instanceof Presentation);
@@ -865,14 +860,40 @@ SQL,
     }
 
     /**
+     * Current attendance rows are only needed when the relation is serialized, so they are loaded
+     * for the whole list the first time one of its events asks for them.
+     * @param int[] $ids events that have current attendance
+     * @return \Closure fn(int $event_id): ?array
+     */
+    private function currentAttendanceLoader(array $ids): \Closure
+    {
+        $byEvent = null;
+        return function (int $event_id) use ($ids, &$byEvent): ?array {
+            if (empty($ids)) return [];
+            if ($byEvent === null) {
+                $this->tryPreload('current attendance', function () use ($ids, &$byEvent) {
+                    $metrics = $this->getEntityManager()->createQuery(
+                        'SELECT m FROM ' . SummitEventAttendanceMetric::class . ' m ' .
+                        'WHERE m.event IN (:ids) AND m.outgress_date IS NULL ORDER BY m.created DESC'
+                    )->setParameter('ids', $ids)->getResult();
+                    $loaded = [];
+                    foreach ($metrics as $metric) $loaded[$metric->getEvent()->getId()][] = $metric;
+                    $byEvent = $loaded;
+                });
+            }
+            return $byEvent === null ? null : $byEvent[$event_id] ?? [];
+        };
+    }
+
+    /**
      * @return array<int,int> event id => number of $entity rows pointing at it through $association
      */
-    private function countByEvent(string $entity, string $association, array $ids): array
+    private function countByEvent(string $entity, string $association, array $ids, ?string $condition = null): array
     {
         $rows = $this->getEntityManager()->createQuery(
             sprintf(
-                'SELECT IDENTITY(c.%2$s) AS event_id, COUNT(c.id) AS total FROM %1$s c WHERE c.%2$s IN (:ids) GROUP BY c.%2$s',
-                $entity, $association
+                'SELECT IDENTITY(c.%2$s) AS event_id, COUNT(c.id) AS total FROM %1$s c WHERE c.%2$s IN (:ids)%3$s GROUP BY c.%2$s',
+                $entity, $association, is_null($condition) ? '' : ' AND ' . $condition
             )
         )->setParameter('ids', $ids)->getArrayResult();
 

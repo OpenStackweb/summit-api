@@ -204,9 +204,10 @@ final class DoctrineSummitOrderRepository
             ->createQueryBuilder()
             ->select("e")
             ->from($this->getBaseEntity(), "e")
-            ->join('e.summit', 's')
+            // no join with the summit: a locking read locks every table it joins, and an exclusive lock on the
+            // summit row deadlocks with the shared locks the order insert takes through its foreign keys
             ->where("e.external_id = :external_id")
-            ->andWhere('s.id = :summit_id');
+            ->andWhere('e.summit = :summit_id');
 
         $query->setParameter("external_id", $externalId);
         $query->setParameter("summit_id", $summit->getId());

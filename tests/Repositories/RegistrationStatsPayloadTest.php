@@ -132,6 +132,45 @@ final class RegistrationStatsPayloadTest extends ProtectedApiTestCase
     }
 
     /**
+     * The ingestion detaches a ticket from its order (SummitAttendee::clearTickets()) but keeps its
+     * SummitID, status and price. The order join never counted those, so neither must the stats.
+     */
+    public function testDetachedTicketsAreLeftOutAsWithTheOrderJoin(): void
+    {
+        // [0] is inactive, [1] is active
+        DB::table('SummitAttendeeTicket')->whereIn('ID', array_slice($this->ticket_ids, 0, 2))
+            ->update(['OrderID' => null]);
+
+        $this->assertSame(8, $this->stats_summit->getActiveTicketsCount());
+        $this->assertSame(0, $this->stats_summit->getInactiveTicketsCount());
+
+        $join = 'FROM SummitAttendeeTicket t INNER JOIN SummitOrder o ON o.ID = t.OrderID WHERE o.SummitID = :summit_id';
+
+        $this->assertSame(
+            $this->legacyScalar(
+                "SELECT COUNT(t.ID) FROM SummitAttendeeTicket t INNER JOIN SummitOrder o ON o.ID = t.OrderID
+                 INNER JOIN SummitAttendee a ON a.ID = t.OwnerID
+                 WHERE o.SummitID = :summit_id AND t.IsActive = 1 AND t.Status = 'Paid'"
+            ),
+            $this->stats_summit->getActiveAssignedTicketsCount()
+        );
+
+        $collected = DB::connection('model')->select(
+            "SELECT SUM(t.RawCost - t.Discount) AS total $join AND t.Status = 'Paid'",
+            ['summit_id' => $this->stats_summit->getId()]
+        );
+        $this->assertEquals(floatval($collected[0]->total), $this->stats_summit->getTotalPaymentAmountCollected());
+
+        $this->assertSame(
+            [8],
+            array_map('intval', array_column($this->stats_summit->getActiveTicketsCountPerTicketType(), 'qty'))
+        );
+
+        $histogram = $this->stats_summit->getPurchasedTicketsGroupedBy(IStatsConstants::GroupByDay, new PagingInfo(1, 100));
+        $this->assertEquals(8, array_sum(array_column($histogram->getItems(), 'qty')));
+    }
+
+    /**
      * Same buckets as the query that joined SummitOrder, including the ticket bought at 23:30 local
      * time (still Jul 15 although it is already Jul 16 in UTC).
      */

@@ -16,6 +16,10 @@ use App\Models\Foundation\Summit\Factories\SummitOrderFactory;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use models\summit\Summit;
+use models\summit\SummitAttendee;
+use models\summit\SummitAttendeeTicket;
 use models\summit\SummitOrder;
 use models\summit\SummitRegistrationPromoCode;
 use models\summit\SummitTicketType;
@@ -24,10 +28,15 @@ use Tests\ProtectedApiTestCase;
 
 /**
  * The locking reads of an order reservation (its ticket types and its promo codes) and of the
- * external order ingestion (the order, by its external id) must lock their own rows only.
+ * external registration ingestion (the order and the ticket, by their external ids) must lock
+ * their own rows only.
  * A locking read locks the rows of every table it joins: while these queries joined the summit
  * they asked for an exclusive lock on the summit row, which the insert of any other order holds
  * in shared mode through its foreign key, and simultaneous reservations deadlocked.
+ *
+ * The lock on the summit row also made the ingestion look an external order up and create it
+ * one request at a time. Without it, what stops two simultaneous ingestions from creating the
+ * same external order twice is the unique index on SummitOrder (SummitID, ExternalId).
  */
 final class ReservationLockingReadsTest extends ProtectedApiTestCase
 {
@@ -36,6 +45,8 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
     private const LockWaitTimeoutInSeconds = 2;
 
     private const ExternalOrderId = 'EXTERNAL-ORDER-1';
+
+    private const ExternalAttendeeId = 'EXTERNAL-ATTENDEE-1';
 
     /** a second database session, standing for another request */
     private ?Connection $other_session = null;
@@ -135,6 +146,108 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
         });
 
         $this->assertNull($order);
+    }
+
+    public function testExternalTicketLockDoesNotWaitForASharedLockOnTheSummitRow(): void
+    {
+        $ticket_id = $this->insertExternalTicket();
+        $this->holdSharedLockOnTheSummitRow();
+
+        $ticket = $this->runLockingRead(function () {
+            return self::$em->getRepository(SummitAttendeeTicket::class)
+                ->getBySummitAndExternalOrderIdAndExternalAttendeeIdExclusiveLock
+                (
+                    self::$summit, self::ExternalOrderId, self::ExternalAttendeeId
+                );
+        });
+
+        $this->assertInstanceOf(SummitAttendeeTicket::class, $ticket);
+        $this->assertEquals($ticket_id, $ticket->getId());
+    }
+
+    public function testExternalTicketLockSkipsTheTicketsOfAnotherSummit(): void
+    {
+        $this->insertExternalTicket();
+
+        $ticket = $this->runLockingRead(function () {
+            return self::$em->getRepository(SummitAttendeeTicket::class)
+                ->getBySummitAndExternalOrderIdAndExternalAttendeeIdExclusiveLock
+                (
+                    self::$summit2, self::ExternalOrderId, self::ExternalAttendeeId
+                );
+        });
+
+        $this->assertNull($ticket);
+    }
+
+    public function testTwoOrdersOfOneSummitCannotShareAnExternalId(): void
+    {
+        $this->insertOrderRow(self::$summit, self::ExternalOrderId);
+
+        $this->expectException(UniqueConstraintViolationException::class);
+        $this->insertOrderRow(self::$summit, self::ExternalOrderId);
+    }
+
+    public function testOrdersOfDifferentSummitsCanShareAnExternalId(): void
+    {
+        $this->insertOrderRow(self::$summit, self::ExternalOrderId);
+        $this->insertOrderRow(self::$summit2, self::ExternalOrderId);
+
+        $this->assertEquals(2, $this->countOrderRows('ExternalId = ?', [self::ExternalOrderId]));
+    }
+
+    public function testOrdersWithoutAnExternalIdAreNotLimited(): void
+    {
+        $this->insertOrderRow(self::$summit, null);
+        $this->insertOrderRow(self::$summit, null);
+
+        $this->assertEquals(2, $this->countOrderRows('ExternalId IS NULL AND SummitID = ?', [self::$summit->getId()]));
+    }
+
+    /**
+     * Inserts the order row directly, so a refused insert does not close the entity manager.
+     */
+    private function insertOrderRow(Summit $summit, ?string $external_id): void
+    {
+        self::$em->getConnection()->insert('SummitOrder', [
+            'ClassName' => 'SummitOrder',
+            'Number' => uniqid('TEST_', true),
+            'ExternalId' => $external_id,
+            'SummitID' => $summit->getId(),
+        ]);
+    }
+
+    private function countOrderRows(string $where, array $params): int
+    {
+        return intval(self::$em->getConnection()->fetchOne('SELECT COUNT(*) FROM SummitOrder WHERE ' . $where, $params));
+    }
+
+    /**
+     * An assigned ticket as the external registration feed ingestion creates it.
+     */
+    private function insertExternalTicket(): int
+    {
+        $order = self::$em->find(SummitOrder::class, $this->insertExternalOrder());
+
+        $attendee = new SummitAttendee();
+        $attendee->setEmail('external.attendee@example.com');
+        $attendee->setFirstName('External');
+        $attendee->setSurname('Attendee');
+        self::$summit->addAttendee($attendee);
+
+        $ticket = new SummitAttendeeTicket();
+        $ticket->setExternalOrderId(self::ExternalOrderId);
+        $ticket->setExternalAttendeeId(self::ExternalAttendeeId);
+        $ticket->setTicketType(self::$default_ticket_type);
+        $order->addTicket($ticket);
+        $ticket->generateNumber();
+        $attendee->addTicket($ticket);
+
+        self::$em->persist($attendee);
+        self::$em->persist($ticket);
+        self::$em->flush();
+
+        return $ticket->getId();
     }
 
     /**

@@ -50,7 +50,7 @@
         "ramsey/uuid": "^4.2",
         "s-ichikawa/laravel-sendgrid-driver": "^4.0.5",
         "simplesoftwareio/simple-qrcode": "^2.0",
-        "sokil/php-isocodes": "^3.0",
+        "sokil/php-isocodes": "^4.4",
         "spatie/flysystem-dropbox": "^3.0.1",
         "stripe/stripe-php": "^7.95.0",
         "symfony/yaml": "^7.1.1",

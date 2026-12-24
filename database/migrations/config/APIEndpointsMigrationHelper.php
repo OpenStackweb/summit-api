@@ -30,6 +30,11 @@
  *           $this->addSql($this->insertEndpointAuthzGroup('summits', $endpointName, $groupSlug));
  *       }
  *   }
+ *
+ * Note: the bearer token validator caches the endpoint lookup (cache_api_response.api_endpoint_lifetime).
+ * Running doctrine:migrations:migrate, execute or rollback invalidates it. After changing endpoints or
+ * scopes any other way run php artisan api-endpoints:flush-cache, never cache:clear, which flushes
+ * the whole Redis db (access tokens, revocation markers, locks, rate limits).
  */
 trait APIEndpointsMigrationHelper
 {

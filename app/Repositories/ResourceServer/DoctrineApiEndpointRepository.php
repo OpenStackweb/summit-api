@@ -19,7 +19,6 @@ use App\Repositories\ConfigDoctrineRepository;
 use App\Repositories\DoctrineRepository;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\QueryBuilder;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Class DoctrineApiEndpointRepository
@@ -31,34 +30,31 @@ final class DoctrineApiEndpointRepository
 {
 
     /**
+     * Returns null only when no endpoint is registered. DB failures propagate, so callers
+     * never mistake them for a missing endpoint.
+     *
      * @param string $url
      * @param string $http_method
-     * @return IApiEndpoint
+     * @return IApiEndpoint|null
      */
     public function getApiEndpointByUrlAndMethod($url, $http_method)
     {
-        try {
-            $em = $this->getEntityManager();
+        $em = $this->getEntityManager();
 
-            $qb = $em->createQueryBuilder();
-            $qb->select('e')
-                ->from(ApiEndpoint::class, 'e')
-                ->leftJoin('e.scopes', 's', 'WITH', 's.active = true')
-                ->addSelect('s')
-                ->where('e.route = :route')
-                ->andWhere('e.http_method = :method')
-                ->setParameter('route', trim($url))
-                ->setParameter('method', strtoupper(trim($http_method)));
+        $qb = $em->createQueryBuilder();
+        $qb->select('e')
+            ->from(ApiEndpoint::class, 'e')
+            ->leftJoin('e.scopes', 's', 'WITH', 's.active = true')
+            ->addSelect('s')
+            ->where('e.route = :route')
+            ->andWhere('e.http_method = :method')
+            ->setParameter('route', trim($url))
+            ->setParameter('method', strtoupper(trim($http_method)));
 
-            $q = $qb->getQuery();
-            $q->setCacheable(false);
+        $q = $qb->getQuery();
+        $q->setCacheable(false);
 
-            return $q->getOneOrNullResult();
-        }
-        catch(\Exception $ex){
-            Log::error($ex);
-            return null;
-        }
+        return $q->getOneOrNullResult();
     }
 
     /**

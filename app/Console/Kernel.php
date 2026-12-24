@@ -57,6 +57,7 @@ class Kernel extends ConsoleKernel
         \App\Console\Commands\SetupSponsorUsersServiceMessageBrokerCommand::class,
         \App\Console\Commands\ProcessPendingMediaUploadsCommand::class,
         \App\Console\Commands\TestDropboxTokenCommand::class,
+        \App\Console\Commands\FlushApiEndpointsCacheCommand::class,
     ];
 
     private function sendSchedulerOutputToStdoutIfEnabled(Event $event): Event

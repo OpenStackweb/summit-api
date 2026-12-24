@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "949f5f5a0921a4f9733062421c90aeff",
+    "content-hash": "47ab6f8a1e092da7da5d8be13a6ca228",
     "packages": [
         {
             "name": "affinipay/chargeio-php",
@@ -2203,16 +2203,16 @@
         },
         {
             "name": "fntechgit/base-api-utils-lv",
-            "version": "dev-feature/transaction-service",
+            "version": "v1.0.0-beta.5",
             "source": {
                 "type": "git",
                 "url": "https://github.com/fntechgit/base-api-utils-lv.git",
-                "reference": "0f5d58c766b2f6c0c6fd889ff41864285e21aa17"
+                "reference": "324e3cc3fa0380cdc346c0ca1ab622a4d80d5b62"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/0f5d58c766b2f6c0c6fd889ff41864285e21aa17",
-                "reference": "0f5d58c766b2f6c0c6fd889ff41864285e21aa17",
+                "url": "https://api.github.com/repos/fntechgit/base-api-utils-lv/zipball/324e3cc3fa0380cdc346c0ca1ab622a4d80d5b62",
+                "reference": "324e3cc3fa0380cdc346c0ca1ab622a4d80d5b62",
                 "shasum": ""
             },
             "require": {
@@ -2248,9 +2248,9 @@
             "description": "Shared API utilities (filters, ordering, pagination, model serializers, transaction service, text/JSON/HTML helpers) for FN Laravel + Doctrine services",
             "support": {
                 "issues": "https://github.com/fntechgit/base-api-utils-lv/issues",
-                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/feature/transaction-service"
+                "source": "https://github.com/fntechgit/base-api-utils-lv/tree/v1.0.0-beta.5"
             },
-            "time": "2026-12-23T17:54:27+00:00"
+            "time": "2026-12-24T03:56:29+00:00"
         },
         {
             "name": "fruitcake/php-cors",
@@ -14449,7 +14449,7 @@
     "minimum-stability": "dev",
     "stability-flags": {
         "affinipay/chargeio-php": 20,
-        "fntechgit/base-api-utils-lv": 20
+        "fntechgit/base-api-utils-lv": 10
     },
     "prefer-stable": true,
     "prefer-lowest": false,

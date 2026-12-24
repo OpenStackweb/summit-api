@@ -727,6 +727,151 @@ final class OAuth2SummitAttendeesApiController extends OAuth2ProtectedController
     }
 
     #[OA\Get(
+        path: '/api/v1/summits/all/attendees',
+        operationId: 'getAllSummitsAttendees',
+        summary: 'Get the attendees of every summit',
+        description: 'Returns a paginated list of attendees across summits, with filtering and sorting. Members who are not administrators only get the summits they are allowed on.',
+        tags: ['Summit Attendees'],
+        x: [
+            'required-groups' => [
+                IGroup::SuperAdmins,
+                IGroup::Administrators,
+                IGroup::SummitAdministrators,
+                IGroup::SummitRegistrationAdmins,
+            ]
+        ],
+        security: [
+            [
+                'summit_attendees_oauth2' => [
+                    SummitScopes::ReadSummitData,
+                    SummitScopes::ReadAllSummitData,
+                ]
+            ]
+        ],
+        parameters: [
+            new OA\Parameter(name: 'page', in: 'query', required: false, description: 'Page number', schema: new OA\Schema(type: 'integer', default: 1)),
+            new OA\Parameter(name: 'per_page', in: 'query', required: false, description: 'Items per page', schema: new OA\Schema(type: 'integer', default: 10, maximum: 100)),
+            new OA\Parameter(name: 'filter', in: 'query', required: false, description: 'Filter by id, not_id, summit_id, member_id, email, first_name, last_name, full_name, company, has_company, external_order_id, external_attendee_id, ticket_type, badge_type, features, access_levels, status, has_member, has_tickets, has_virtual_checkin, has_checkin, tickets_count, summit_hall_checked_in_date, tags, notes, has_notes, has_manager', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'order', in: 'query', required: false, description: 'Order by id, summit_id, first_name, last_name, full_name, email, company, external_order_id, member_id, status, summit_hall_checked_in_date, tickets_count, has_notes', schema: new OA\Schema(type: 'string')),
+            new OA\Parameter(name: 'expand', in: 'query', required: false, description: 'Expand relationships (summit, member, tickets, tickets.badge, tickets.ticket_type, ...)', schema: new OA\Schema(type: 'string')),
+        ],
+        responses: [
+            new OA\Response(
+                response: Response::HTTP_OK,
+                description: 'Successful operation',
+                content: new OA\JsonContent(ref: '#/components/schemas/PaginatedSummitAttendeesResponse')
+            ),
+            new OA\Response(response: Response::HTTP_BAD_REQUEST, description: 'Bad request'),
+            new OA\Response(response: Response::HTTP_UNAUTHORIZED, description: 'Unauthorized'),
+            new OA\Response(response: Response::HTTP_FORBIDDEN, description: 'Forbidden'),
+        ]
+    )]
+    public function getAllSummitsAttendees()
+    {
+        $current_member = $this->resource_server_context->getCurrentUser();
+
+        if (!is_null($current_member) &&
+            !$current_member->isAdmin() &&
+            !$current_member->hasAllowedSummits()) {
+            return $this->error403(['message' => sprintf("Member %s has not permission for any Summit", $current_member->getId())]);
+        }
+
+        return $this->_getAll(
+            function () {
+                return [
+                    'id' => ['=='],
+                    'not_id' => ['=='],
+                    'summit_id' => ['=='],
+                    'first_name' => ['=@', '=='],
+                    'last_name' => ['=@', '=='],
+                    'full_name' => ['=@', '=='],
+                    'company' => ['=@', '=='],
+                    'has_company' => ['=='],
+                    'email' => ['=@', '=='],
+                    'external_order_id' => ['=@', '=='],
+                    'external_attendee_id' => ['=@', '=='],
+                    'member_id' => ['==', '>'],
+                    'ticket_type' => ['=@', '==', '@@'],
+                    'badge_type' => ['=@', '==', '@@'],
+                    'features' => ['=@', '==', '@@'],
+                    'access_levels' => ['=@', '==', '@@'],
+                    'status' => ['=@', '=='],
+                    'has_member' => ['=='],
+                    'has_tickets' => ['=='],
+                    'has_virtual_checkin' => ['=='],
+                    'has_checkin' => ['=='],
+                    'tickets_count' => ['==', '>=', '<=', '>', '<'],
+                    'summit_hall_checked_in_date' => ['==', '>=', '<=', '>', '<', '[]'],
+                    'tags' => ['=@', '==', '@@'],
+                    'notes' => ['=@', '@@'],
+                    'has_notes' => ['=='],
+                    'has_manager' => ['=='],
+                ];
+            },
+            function () {
+                return [
+                    'id' => 'sometimes|integer',
+                    'not_id' => 'sometimes|integer',
+                    'summit_id' => 'sometimes|integer',
+                    'first_name' => 'sometimes|string',
+                    'last_name' => 'sometimes|string',
+                    'full_name' => 'sometimes|string',
+                    'company' => 'sometimes|string',
+                    'has_company' => ['sometimes', new Boolean()],
+                    'email' => 'sometimes|string',
+                    'external_order_id' => 'sometimes|string',
+                    'external_attendee_id' => 'sometimes|string',
+                    'member_id' => 'sometimes|integer',
+                    'ticket_type' => 'sometimes|string',
+                    'badge_type' => 'sometimes|string',
+                    'features' => 'sometimes|string',
+                    'access_levels' => 'sometimes|string',
+                    'status' => 'sometimes|string',
+                    'has_member' => 'sometimes|required|string|in:true,false',
+                    'has_tickets' => 'sometimes|required|string|in:true,false',
+                    'has_virtual_checkin' => 'sometimes|required|string|in:true,false',
+                    'has_checkin' => 'sometimes|required|string|in:true,false',
+                    'tickets_count' => 'sometimes|integer',
+                    'summit_hall_checked_in_date' => 'sometimes|date_format:U|epoch_seconds',
+                    'tags' => 'sometimes|string',
+                    'notes' => 'sometimes|string',
+                    'has_notes' => ['sometimes', new Boolean()],
+                    'has_manager' => ['sometimes', new Boolean()],
+                ];
+            },
+            function () {
+                return [
+                    'first_name',
+                    'last_name',
+                    'email',
+                    'full_name',
+                    'company',
+                    'id',
+                    'summit_id',
+                    'external_order_id',
+                    'member_id',
+                    'status',
+                    'summit_hall_checked_in_date',
+                    'tickets_count',
+                    'has_notes',
+                ];
+            },
+            function ($filter) use ($current_member) {
+                if ($filter instanceof Filter && !is_null($current_member) && !$current_member->isAdmin()) {
+                    $filter->addFilterCondition
+                    (
+                        FilterElement::makeEqual('summit_id', $current_member->getAllAllowedSummitsIds(), 'OR')
+                    );
+                }
+                return $filter;
+            },
+            function () {
+                return SerializerRegistry::SerializerType_Private;
+            }
+        );
+    }
+
+    #[OA\Get(
         path: '/api/v1/summits/{id}/attendees/csv',
         operationId: 'getAllAttendeesCSV',
         summary: 'Export attendees to CSV',

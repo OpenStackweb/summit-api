@@ -60,8 +60,11 @@ final class SummitRegistrationStatsSerializer extends SilverStripeSerializer
 
         $values = Cache::get($key);
         if (!is_array($values)) {
+            $summit->resetRegistrationStatsErrors();
             $values = $this->buildValues($summit, $expand, $fields, $relations, $params);
-            Cache::put($key, $values, $ttl);
+            // a failed query reads as zero, caching it would keep serving that zero for the whole lifetime
+            if (!$summit->hasRegistrationStatsErrors())
+                Cache::put($key, $values, $ttl);
         }
         return $values;
     }

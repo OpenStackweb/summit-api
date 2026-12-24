@@ -16,6 +16,8 @@ use App\Http\Middleware\Doctrine\QueryTimingCollector;
 use App\Models\Foundation\Main\IGroup;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use LaravelDoctrine\ORM\Facades\Registry;
+use models\utils\SilverstripeBaseModel;
 use ModelSerializers\SerializerRegistry;
 use Mockery;
 use Tests\InsertOrdersTestData;
@@ -106,6 +108,27 @@ final class RegistrationStatsCacheTest extends ProtectedApiTestCase
         $this->assertSame(0, $second_queries);
         $this->assertSame($first, $second);
         $this->assertSame([600], $this->ttls);
+    }
+
+    public function testAResponseWithAFailedQueryIsNotCached(): void
+    {
+        Config::set(self::Lifetime, 600);
+        $connection = Registry::getManager(SilverstripeBaseModel::EntityManager)->getConnection();
+        // shadows the real table for this session only, so the refunds query fails
+        $connection->executeStatement('CREATE TEMPORARY TABLE SummitRefundRequest (ID INT PRIMARY KEY)');
+
+        try {
+            $this->request();
+        } finally {
+            $connection->executeStatement('DROP TEMPORARY TABLE SummitRefundRequest');
+        }
+
+        $this->assertSame([], $this->ttls, 'a response with a failed query must not be stored');
+
+        [, $queries] = $this->request();
+
+        $this->assertGreaterThan(0, $queries);
+        $this->assertSame([600], $this->ttls, 'the next successful response is stored');
     }
 
     public function testRequestAfterTheLifetimeRunsTheQueriesAgain(): void

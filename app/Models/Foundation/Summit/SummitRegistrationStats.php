@@ -27,6 +27,28 @@ use utils\PagingResponse;
 trait SummitRegistrationStats
 {
     /**
+     * the stats queries answer 0 / [] when they fail, this tells that apart from a real zero
+     * @var bool
+     */
+    private $registration_stats_failed = false;
+
+    public function resetRegistrationStatsErrors(): void
+    {
+        $this->registration_stats_failed = false;
+    }
+
+    public function hasRegistrationStatsErrors(): bool
+    {
+        return $this->registration_stats_failed;
+    }
+
+    private function onRegistrationStatsError(\Exception $ex): void
+    {
+        $this->registration_stats_failed = true;
+        Log::warning($ex);
+    }
+
+    /**
      * Registration statistics
      */
 
@@ -124,7 +146,7 @@ SQL;
             $res = count($res) > 0 ? $res[0] : 0;
             return !is_null($res) ? $res : 0;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -152,7 +174,7 @@ SQL;
             $res = count($res) > 0 ? $res[0] : 0;
             return !is_null($res) ? $res : 0;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -181,7 +203,7 @@ SQL;
             $res = count($res) > 0 ? $res[0] : 0;
             return !is_null($res) ? $res : 0;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -208,7 +230,7 @@ SQL;
             $res = count($res) > 0 ? $res[0] : 0;
             return !is_null($res) ? $res : 0;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -236,7 +258,7 @@ SQL;
             $res = !is_null($res) ? $res : 0;
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
 
@@ -267,6 +289,7 @@ SQL;
             $res = !is_null($res) ? $res : 0;
             return $res;
         } catch (\Exception $ex) {
+            $this->onRegistrationStatsError($ex);
         }
         return 0.0;
     }
@@ -294,7 +317,7 @@ SQL;
             $res = count($res) > 0 ? $res : [];
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return [];
     }
@@ -330,7 +353,7 @@ SQL;
             $res = count($res) > 0 ? $res : [];
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return [];
     }
@@ -360,7 +383,7 @@ SQL;
             $res = count($res) > 0 ? $res : [];
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return [];
     }
@@ -395,7 +418,7 @@ SQL;
             $res = count($res) > 0 ? $res : [];
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return [];
     }
@@ -450,7 +473,7 @@ SQL;
             $res = !is_null($res) ? $res : 0;
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -492,7 +515,7 @@ SQL;
             return $res;
 
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -549,7 +572,7 @@ SQL;
             return $res;
 
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -591,7 +614,7 @@ SQL;
 
         }
         catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return 0;
     }
@@ -625,7 +648,7 @@ SQL;
             $res = count($res) > 0 ? $res : [];
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return [];
     }
@@ -662,7 +685,7 @@ SQL;
             $res = count($res) > 0 ? $res : [];
             return $res;
         } catch (\Exception $ex) {
-
+            $this->onRegistrationStatsError($ex);
         }
         return [];
     }

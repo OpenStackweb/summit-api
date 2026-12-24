@@ -29,11 +29,14 @@ use App\Services\FileSystem\IFileUploadStrategy;
 use App\Services\Model\ICompanyService;
 use App\Services\Model\IMemberService;
 use App\Services\Model\ISummitOrderService;
+use App\Services\Model\ReserveOrderTask;
 use App\Services\Model\Strategies\TicketFinder\ITicketFinderStrategyFactory;
 use App\Services\Model\SummitOrderService;
 use App\Services\Apis\CartAlreadyPaidException;
 use App\Services\Apis\IPaymentGatewayAPI;
 use App\Services\Utils\ILockManagerService;
+use Doctrine\DBAL\Driver\PDO\Exception as PDODriverException;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -43,6 +46,10 @@ use Illuminate\Support\Facades\Queue;
 use LaravelDoctrine\ORM\Facades\EntityManager;
 use libs\utils\ITransactionService;
 use Mockery;
+use LaravelDoctrine\ORM\Facades\Registry;
+use models\main\Member;
+use models\summit\DomainAuthorizedSummitRegistrationDiscountCode;
+use models\utils\SilverstripeBaseModel;
 use services\model\ISummitAttendeeCheckInLogService;
 use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
@@ -682,6 +689,165 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
             if ($ticket->hasOwner()) $assigned[] = $ticket->getOwnerEmail();
         }
         $this->assertEquals([$guest_email], $assigned);
+    }
+
+    private function buildReserveOrderTaskThrowing(string $index_name, string $owner_email): ReserveOrderTask
+    {
+        $tx_service = Mockery::mock(ITransactionService::class);
+        // the violation is raised by the root flush after the closure returns, so the
+        // transaction call itself is what throws
+        $tx_service->shouldReceive('transaction')->andThrow(
+            new UniqueConstraintViolationException(
+                new PDODriverException(
+                    sprintf("SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '1-%s' for key '%s'", $owner_email, $index_name),
+                    '23000',
+                    1062
+                ),
+                null
+            )
+        );
+
+        return new ReserveOrderTask(
+            null,
+            self::$summit,
+            ["owner_email" => $owner_email],
+            Mockery::mock(IBuildDefaultPaymentGatewayProfileStrategy::class),
+            Mockery::mock(IMemberRepository::class),
+            Mockery::mock(ISummitAttendeeRepository::class),
+            Mockery::mock(ISummitAttendeeTicketRepository::class),
+            Mockery::mock(ICompanyRepository::class),
+            Mockery::mock(ICompanyService::class),
+            $tx_service
+        );
+    }
+
+    /**
+     * A concurrent reserve for the same attendee email loses the race on the
+     * (SummitID, Email) unique index: it must be rejected as a 412 ValidationException.
+     */
+    public function testReserveOrderTaskTranslatesDuplicateAttendeeToValidationException()
+    {
+        $email = sprintf('dup-%s@test.com', uniqid());
+        $task = $this->buildReserveOrderTaskThrowing('SummitAttendee_Email_SummitID', $email);
+
+        try {
+            $task->run([]);
+            $this->fail('Expected ValidationException was not thrown');
+        } catch (ValidationException $ex) {
+            // the message must not name anyone: the colliding attendee may not be the buyer
+            $this->assertStringNotContainsString($email, $ex->getMessage());
+            $this->assertStringContainsString('one of the attendees on this order', $ex->getMessage());
+            $this->assertInstanceOf(UniqueConstraintViolationException::class, $ex->getPrevious());
+        }
+    }
+
+    /**
+     * A unique violation on any other index must keep propagating unchanged.
+     */
+    public function testReserveOrderTaskRethrowsOtherUniqueConstraintViolations()
+    {
+        $task = $this->buildReserveOrderTaskThrowing('SomeOther_Unique_Index', 'other@test.com');
+
+        $this->expectException(UniqueConstraintViolationException::class);
+        $task->run([]);
+    }
+
+    /**
+     * Drives a real root flush into the (SummitID, Email) unique index: another process creates
+     * the attendee between ReserveOrderTask's lookup and the flush (the payment provider call
+     * window). The saga must answer 412 and give back the stock and the member quota.
+     */
+    public function testReserveLosingTheAttendeeRaceReleasesStockAndQuotaAndCanBeRetried()
+    {
+        Queue::fake();
+        $this->openRegistrationPeriod();
+
+        $ticket_type = $this->createCappedTicketType(10);
+
+        // member quotas are only reserved for domain authorized codes with a per account limit
+        $promo_code = new DomainAuthorizedSummitRegistrationDiscountCode();
+        $promo_code->setCode('TEST_DA_' . uniqid());
+        $promo_code->setAmount(15);
+        $promo_code->setQuantityAvailable(10);
+        $promo_code->setQuantityPerAccount(2);
+        $promo_code->setAllowedEmailDomains(['@' . substr(strrchr(self::$defaultMember->getEmail(), '@'), 1)]);
+        $promo_code->addAllowedTicketType($ticket_type);
+        self::$summit->addPromoCode($promo_code);
+        self::$em->persist(self::$summit);
+        self::$em->flush();
+
+        $summit_id = self::$summit->getId();
+        $member_id = self::$defaultMember->getId();
+        $ticket_type_id = $ticket_type->getId();
+        $promo_code_id = $promo_code->getId();
+        $attendee_email = sprintf('friend-%s@test.com', uniqid());
+
+        $quantity_sold = fn() => intval(DB::table('SummitTicketType')->where('ID', $ticket_type_id)->value('QuantitySold'));
+        $quota_used = fn() => intval(DB::table('SummitPromoCodeMemberReservation')
+            ->where('PromoCodeID', $promo_code_id)->where('MemberID', $member_id)->value('QtyUsed'));
+        $order_count = fn() => DB::table('SummitOrder')->where('SummitID', $summit_id)->count();
+
+        $initial_quantity_sold = $quantity_sold();
+        $initial_order_count = $order_count();
+        $during_race = null;
+
+        $gateway = $this->mockGateway();
+        $gateway->shouldReceive('preProcessOrder')->andReturnUsing(
+            function (SummitOrder $order) use (&$during_race, $quantity_sold, $quota_used, $summit_id, $attendee_email) {
+                if (is_null($during_race)) {
+                    $during_race = [$quantity_sold(), $quota_used()];
+                    // DB facade uses its own connection, outside of the Doctrine transaction
+                    DB::table('SummitAttendee')->insert([
+                        'ClassName' => 'SummitAttendee',
+                        'Created'   => now(),
+                        'LastEdited' => now(),
+                        'SummitID'  => $summit_id,
+                        'Email'     => $attendee_email,
+                    ]);
+                }
+                return $order;
+            }
+        );
+        $service = $this->buildOrderServiceWithGateway($gateway);
+
+        $payload = [
+            "owner_email" => self::$defaultMember->getEmail(),
+            "owner_first_name" => "Race",
+            "owner_last_name" => "Loser",
+            "tickets" => [
+                ["type_id" => $ticket_type_id, "promo_code" => $promo_code->getCode(), "attendee_email" => $attendee_email],
+            ],
+        ];
+
+        try {
+            $service->reserve(self::$defaultMember, self::$summit, $payload);
+            $this->fail('Expected ValidationException was not thrown');
+        } catch (ValidationException $ex) {
+            $this->assertStringContainsString('one of the attendees on this order', $ex->getMessage());
+            $this->assertInstanceOf(UniqueConstraintViolationException::class, $ex->getPrevious());
+        }
+
+        // stock and quota were taken when the race was lost, and are released afterwards
+        $this->assertSame([$initial_quantity_sold + 1, 1], $during_race);
+        $this->assertSame($initial_quantity_sold, $quantity_sold());
+        $this->assertSame(0, $quota_used());
+        $this->assertSame($initial_order_count, $order_count());
+
+        // the failed flush cleared the EntityManager, reload as a new request would
+        self::$em = Registry::getManager(SilverstripeBaseModel::EntityManager);
+        self::$em->clear();
+        self::$summit = self::$em->find(Summit::class, $summit_id);
+        self::$defaultMember = self::$em->find(Member::class, $member_id);
+
+        $order = $service->reserve(self::$defaultMember, self::$summit, $payload);
+
+        $this->assertNotNull($order);
+        $this->assertSame($initial_order_count + 1, $order_count());
+        $this->assertSame($initial_quantity_sold + 1, $quantity_sold());
+        $this->assertSame(1, $quota_used());
+
+        // release the seat so the fixture teardown can delete the ticket type
+        $service->cancel(self::$summit, $order->getHash());
     }
 
     /**

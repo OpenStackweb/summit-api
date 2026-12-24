@@ -22,7 +22,7 @@
         "beberlei/doctrineextensions": "1.5.0",
         "behat/transliterator": "^1.2",
         "caseyamcl/guzzle_retry_middleware": "^2.6",
-        "cocur/slugify": "^2.3",
+        "cocur/slugify": "^4.8",
         "darkaonline/l5-swagger": "^9.0",
         "eluceo/ical": "^0.15.0",
         "ezyang/htmlpurifier": "v4.17.0",

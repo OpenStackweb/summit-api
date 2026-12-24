@@ -27,6 +27,7 @@ use App\Services\Model\dto\ExternalUserDTO;
 use App\Services\Model\ICompanyService;
 use App\Services\Model\IMemberService;
 use App\Services\Model\IRegistrationIngestionService;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use libs\utils\ITransactionService;
@@ -156,7 +157,7 @@ final class RegistrationIngestionService
         );
 
         try {
-            return $this->tx_service->transaction(function () use ($summit_id, $external_attendee, $feed) {
+            return $this->tx_service->transaction($ingest = function () use ($summit_id, $external_attendee, $feed) {
 
                 $summit = $this->summit_repository->getById($summit_id);
                 if (!$summit instanceof Summit) return null;
@@ -627,8 +628,27 @@ final class RegistrationIngestionService
 
                 return $attendee;
             });
+        } catch (UniqueConstraintViolationException $ex) {
+            // another ingestion created the same external order first ( unique index on SummitOrder
+            // SummitID, ExternalId ): run it once more, this time the order is found
+            Log::warning
+            (
+                sprintf
+                (
+                    "RegistrationIngestionService::ingestExternalAttendee external attendee %s lost a race (%s), running it again",
+                    $external_attendee['id'] ?? '',
+                    $ex->getMessage()
+                )
+            );
+            try {
+                return $this->tx_service->transaction($ingest);
+            } catch (Exception $ex) {
+                Log::warning($ex);
+                return null;
+            }
         } catch (Exception $ex) {
             Log::warning($ex);
+            return null;
         }
     }
 
@@ -665,6 +685,8 @@ final class RegistrationIngestionService
                 throw new ValidationException(sprintf("summit %s has not default badge type set", $summit_id));
 
             $shouldMarkProcess = false;
+            // attendees that could not be ingested ( each error is already logged )
+            $failed_attendees = 0;
             do {
                 Log::debug(sprintf("RegistrationIngestionService::ingestSummit getting external attendees page %s", $page));
                 $response = $feed->getAttendees($page, $summit->getExternalRegistrationFeedLastIngestDate());
@@ -692,11 +714,27 @@ final class RegistrationIngestionService
                 Log::debug(sprintf("RegistrationIngestionService::ingestSummit response %s", $response->__toString()));
 
                 foreach ($response as $index => $external_attendee) {
-                    $this->ingestExternalAttendee($summit_id, $index, $external_attendee, $feed);
+                    if (is_null($this->ingestExternalAttendee($summit_id, $index, $external_attendee, $feed)))
+                        ++$failed_attendees;
                 }
 
                 ++$page;
             } while ($has_more_items);
+
+            if ($failed_attendees > 0) {
+                // the next run asks the feed for the attendees changed since the last ingest date:
+                // that date is kept, so the ones left behind are asked for again
+                Log::warning
+                (
+                    sprintf
+                    (
+                        "RegistrationIngestionService::ingestSummit summit %s: %s attendee(s) could not be ingested, the last ingest date is not updated",
+                        $summit_id,
+                        $failed_attendees
+                    )
+                );
+                $shouldMarkProcess = false;
+            }
 
             $this->tx_service->transaction(function () use ($summit_id, $shouldMarkProcess) {
                 if ($shouldMarkProcess) {

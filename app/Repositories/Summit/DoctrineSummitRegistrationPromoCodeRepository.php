@@ -620,8 +620,9 @@ SQL;
             ->createQueryBuilder()
             ->select("e")
             ->from($this->getBaseEntity(), "e")
-            ->leftJoin('e.summit', 's')
-            ->where("s.id = :summit_id")
+            // no join with the summit: a locking read locks every table it joins, and an exclusive lock on the
+            // summit row deadlocks with the shared locks the order insert takes through its foreign keys
+            ->where("e.summit = :summit_id")
             ->andWhere("e.code = :code");
 
         $query->setParameter("code", strtoupper(trim($code)));

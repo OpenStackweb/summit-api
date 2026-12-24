@@ -656,13 +656,14 @@ SQL,
             ->select("e")
             ->from($this->getBaseEntity(), "e");
 
+        // no join with the summit: a locking read locks every table it joins, and an exclusive lock on the
+        // summit row deadlocks with the shared locks the order insert takes through its foreign keys
         return $query
             ->join("e.order", "o")
-            ->join("o.summit", "s")
             ->join("e.owner", "ow")
             ->where('e.external_order_id = :external_order_id')
             ->andWhere('e.external_attendee_id = :external_attendee_id')
-            ->andWhere('s.id = :summit_id')
+            ->andWhere('o.summit = :summit_id')
             ->setParameter('external_order_id', $external_order_id)
             ->setParameter('external_attendee_id', $external_attendee_id)
             ->setParameter('summit_id', $summit->getId())

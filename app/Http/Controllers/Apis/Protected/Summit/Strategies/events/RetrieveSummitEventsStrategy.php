@@ -102,48 +102,56 @@ abstract class RetrieveSummitEventsStrategy
     {
         $order = null;
         if (Request::has('order')) {
-            $order = OrderParser::parse(Request::input('order'), [
-                'title',
-                'start_date',
-                'end_date',
-                'id',
-                'created',
-                'last_edited',
-                'track',
-                'random',
-                'page_random',
-                'custom_order',
-                'votes_count',
-                'duration',
-                'speakers_count',
-                'created_by_fullname',
-                'created_by_email',
-                'sponsor',
-                'created_by_company',
-                'speaker_company',
-                'level',
-                'etherpad_link',
-                'streaming_url',
-                'streaming_type',
-                'meeting_url',
-                'location',
-                'tags',
-                'event_type',
-                'type',
-                'event_type_capacity',
-                'is_published',
-                'speakers',
-                'selection_status',
-                'published_date',
-                'selection_plan',
-                'actions',
-                'review_status',
-                'submission_source',
-                'submission_status',
-                'occupancy',
-            ]);
+            $order = OrderParser::parse(Request::input('order'), $this->getOrderRules());
         }
         return $order;
+    }
+
+    /**
+     * @return array
+     */
+    protected function getOrderRules(): array
+    {
+        return [
+            'title',
+            'start_date',
+            'end_date',
+            'id',
+            'created',
+            'last_edited',
+            'track',
+            'random',
+            'page_random',
+            'custom_order',
+            'votes_count',
+            'duration',
+            'speakers_count',
+            'created_by_fullname',
+            'created_by_email',
+            'sponsor',
+            'created_by_company',
+            'speaker_company',
+            'level',
+            'etherpad_link',
+            'streaming_url',
+            'streaming_type',
+            'meeting_url',
+            'location',
+            'tags',
+            'event_type',
+            'type',
+            'event_type_capacity',
+            'is_published',
+            'speakers',
+            'selection_status',
+            'published_date',
+            'selection_plan',
+            'actions',
+            'review_status',
+            'submission_source',
+            'submission_status',
+            'occupancy',
+        ];
     }
 
     /**

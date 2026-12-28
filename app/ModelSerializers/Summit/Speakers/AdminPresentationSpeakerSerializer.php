@@ -12,7 +12,7 @@
  * limitations under the License.
  **/
 
-use App\Security\SummitScopes;
+use App\Security\SpeakerEmailAccess;
 use Libs\ModelSerializers\AbstractSerializer;
 use libs\utils\JsonUtils;
 use models\oauth2\IResourceServerContext;
@@ -46,8 +46,7 @@ final class AdminPresentationSpeakerSerializer extends PresentationSpeakerSerial
             $application_type = $this->resource_server_context->getApplicationType();
             // choose email serializer depending on user permissions
             // is current user is null then is a service account
-            $isServiceWithEmailScope = $application_type == IResourceServerContext::ApplicationType_Service
-                && in_array(SummitScopes::ReadSpeakersDataEmail, $this->resource_server_context->getCurrentScope());
+            $isServiceWithEmailScope = SpeakerEmailAccess::isServiceWithEmailScope($this->resource_server_context);
 
             $values['email'] = ($application_type == IResourceServerContext::ApplicationType_Service && !$isServiceWithEmailScope) ?
                 JsonUtils::toNullEmail($speaker->getEmail()) :

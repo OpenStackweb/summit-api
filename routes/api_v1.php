@@ -58,6 +58,8 @@ Route::group(['prefix' => 'members'], function () {
 
     Route::group(['prefix' => '{member_id}'], function () {
 
+        Route::get('', ['middleware' => 'auth.user', 'uses' => 'OAuth2MembersApiController@getById']);
+
         Route::group(['prefix' => 'affiliations'], function () {
             Route::get('', ['middleware' => 'auth.user', 'uses' => 'OAuth2MembersApiController@getMemberAffiliations']);
             Route::post('', ['middleware' => 'auth.user', 'uses' => 'OAuth2MembersApiController@addAffiliation']);

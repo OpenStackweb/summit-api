@@ -9682,6 +9682,17 @@ class ApiEndpointsSeeder extends Seeder
                     ]
                 ],
                 [
+                    'name' => 'get-member-by-id',
+                    'route' => '/api/v1/members/{member_id}',
+                    'http_method' => 'GET',
+                    'scopes' => [MemberScopes::ReadMemberData],
+                    'authz_groups' => [
+                        IGroup::SuperAdmins,
+                        IGroup::Administrators,
+                        IGroup::SummitAdministrators,
+                    ]
+                ],
+                [
                     'name' => 'get-my-member',
                     'route' => '/api/v1/members/me',
                     'http_method' => 'GET',

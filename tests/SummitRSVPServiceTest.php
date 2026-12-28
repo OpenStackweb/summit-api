@@ -40,10 +40,15 @@ class SummitRSVPServiceTest extends TestCase
 
         // simple inline transaction service
         $tx_service         = new class implements ITransactionService {
-            public function transaction(Closure $callback, int $isolationLevel = 2)
+            public function transaction(Closure $callback, int|\Doctrine\DBAL\TransactionIsolationLevel $isolationLevel = \Doctrine\DBAL\TransactionIsolationLevel::READ_COMMITTED)
             {
                 // run inline for tests
                 return $callback();
+            }
+
+            public function afterCommit(Closure $callback): void
+            {
+                $callback();
             }
         };
 

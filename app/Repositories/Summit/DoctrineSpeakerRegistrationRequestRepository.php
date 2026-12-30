@@ -14,6 +14,7 @@
 use App\Repositories\SilverStripeDoctrineRepository;
 use models\summit\ISpeakerRegistrationRequestRepository;
 use models\summit\SpeakerRegistrationRequest;
+use utils\PunnyCodeHelper;
 
 /**
  * Class DoctrineSpeakerRegistrationRequestRepository
@@ -73,12 +74,16 @@ final class DoctrineSpeakerRegistrationRequestRepository
      */
     public function getByEmail($email)
     {
+        // email is stored punycode-encoded, normalize the argument the same way the setter does
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return null;
+
         return $this->getEntityManager()
             ->createQueryBuilder()
             ->select("r")
             ->from(SpeakerRegistrationRequest::class, "r")
             ->where("r.email = :email")
-            ->setParameter("email", trim($email))
+            ->setParameter("email", $email)
             ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();

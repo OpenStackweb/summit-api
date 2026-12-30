@@ -33,6 +33,7 @@ use utils\Filter;
 use utils\Order;
 use utils\PagingInfo;
 use utils\PagingResponse;
+use utils\PunnyCodeHelper;
 use Doctrine\ORM\Tools\Pagination\Paginator;
 /**
  * Class DoctrineSummitAttendeeRepository
@@ -385,6 +386,10 @@ SQL,
      */
     public function getBySummitAndEmail(Summit $summit, string $email): ?SummitAttendee
     {
+        // emails are stored punycode-encoded, normalize the argument the same way the setters do
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return null;
+
         $query  = $this->getEntityManager()
             ->createQueryBuilder()
             ->select("e")
@@ -394,7 +399,7 @@ SQL,
             ->where("s.id = :summit_id")
             ->andWhere("(m.email = :email or e.email = :email)")
             ->setParameter("summit_id", $summit->getId())
-            ->setParameter("email", strtolower(trim($email)));
+            ->setParameter("email", $email);
 
         return $query->getQuery()->getOneOrNullResult();
     }
@@ -405,12 +410,15 @@ SQL,
      */
     public function getByEmail(string $email)
     {
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return [];
+
         $query  = $this->getEntityManager()
             ->createQueryBuilder()
             ->select("e")
             ->from($this->getBaseEntity(), "e")
             ->where("e.email = :email")
-            ->setParameter("email", strtolower(trim($email)));
+            ->setParameter("email", $email);
         return $query->getQuery()->getResult();
     }
 
@@ -420,13 +428,16 @@ SQL,
      */
     public function getByEmailAndMemberNotSet(string $email)
     {
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return [];
+
         $query  = $this->getEntityManager()
             ->createQueryBuilder()
             ->select("e")
             ->from($this->getBaseEntity(), "e")
             ->where("e.email = :email")
             ->andWhere("e.member is null")
-            ->setParameter("email", strtolower(trim($email)));
+            ->setParameter("email", $email);
         return $query->getQuery()->getResult();
     }
 
@@ -440,6 +451,9 @@ SQL,
      */
     public function getBySummitAndEmailAndFirstNameAndLastNameAndExternalId(Summit $summit, string $email, ?string $first_name = null, ?string $last_name = null, ?string $external_id = null):?SummitAttendee
     {
+        $email = PunnyCodeHelper::encodeEmail(trim($email));
+        if (empty($email)) return null;
+
         $query  = $this->getEntityManager()
             ->createQueryBuilder()
             ->select("e")
@@ -464,7 +478,7 @@ SQL,
         $query =
             $query
                 ->setParameter("summit_id", $summit->getId())
-                ->setParameter("email", trim($email));
+                ->setParameter("email", $email);
 
         return $query->getQuery()->getOneOrNullResult();
     }

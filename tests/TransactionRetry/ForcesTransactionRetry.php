@@ -33,19 +33,31 @@ trait ForcesTransactionRetry
      */
     private function forceOneTransactionRetry(): void
     {
+        $this->forceTransactionRetryWhen(fn() => true);
+    }
+
+    /**
+     * Fails the first flush of an outermost transaction for which $matches is true,
+     * to pick the transaction to retry when the call under test runs several.
+     *
+     * @param \Closure $matches receives the entity manager being flushed
+     */
+    private function forceTransactionRetryWhen(\Closure $matches): void
+    {
         $em = Registry::getManager(SilverstripeBaseModel::EntityManager);
 
-        $this->retry_trigger = new class($em->getConnection()) {
+        $this->retry_trigger = new class($em, $matches) {
             public bool $fired = false;
 
-            public function __construct(private $connection)
+            public function __construct(private $em, private \Closure $matches)
             {
             }
 
             public function onFlush(): void
             {
                 // level 1 is the flush of the outermost transaction
-                if ($this->fired || $this->connection->getTransactionNestingLevel() !== 1) return;
+                if ($this->fired || $this->em->getConnection()->getTransactionNestingLevel() !== 1) return;
+                if (!($this->matches)($this->em)) return;
                 $this->fired = true;
 
                 $deadlock = new class('Deadlock found when trying to get lock', '40001', 1213) extends AbstractException {

@@ -2242,6 +2242,9 @@ final class OAuth2SummitApiController extends OAuth2ProtectedController
 
             $this->summit_service->generateQREncKey($summit);
 
+            // read it again: after a retry this instance keeps the key of the discarded attempt
+            $summit = $this->getRepository()->getById(intval($summit->getId()));
+
             return $this->created(SerializerRegistry::getInstance()
                 ->getSerializer($summit, SummitQREncKeySerializer::SerializerType)->serialize());
         });

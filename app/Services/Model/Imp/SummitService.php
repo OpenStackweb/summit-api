@@ -3878,8 +3878,14 @@ final class SummitService
      */
     public function generateQREncKey(Summit $summit): string
     {
-        Log::debug(sprintf("SummitService::generateQREncKey summit %s", $summit->getId()));
-        $res = $this->tx_service->transaction(function () use ($summit) {
+        $summit_id = $summit->getId();
+        Log::debug(sprintf("SummitService::generateQREncKey summit %s", $summit_id));
+        $res = $this->tx_service->transaction(function () use ($summit_id) {
+
+            // loaded inside: on a retry the caller's instance belongs to a discarded entity manager
+            $summit = $this->summit_repository->getById($summit_id);
+            if (!$summit instanceof Summit)
+                throw new EntityNotFoundException(sprintf("Summit %s not found", $summit_id));
 
             if (!is_null($summit->getQRCodesEncKey()))
                 throw new ValidationException("There is already a QR encryption key configured for this Summit");
@@ -3894,7 +3900,7 @@ final class SummitService
         });
 
         if (!is_null($res)) {
-            EncryptAllSummitBadgeQRCodes::dispatch($summit->getId());
+            EncryptAllSummitBadgeQRCodes::dispatch($summit_id);
         }
 
         return $res;

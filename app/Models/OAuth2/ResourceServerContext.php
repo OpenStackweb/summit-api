@@ -16,9 +16,12 @@ use App\Services\Model\dto\ExternalUserDTO;
 use App\Services\Model\IMemberService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use LaravelDoctrine\ORM\Facades\Registry;
 use libs\utils\ITransactionService;
+use models\exceptions\EntityNotFoundException;
 use models\main\IMemberRepository;
 use models\main\Member;
+use models\utils\SilverstripeBaseModel;
 /**
  * Class ResourceServerContext
  * @package models\oauth2
@@ -127,10 +130,7 @@ final class ResourceServerContext implements IResourceServerContext
     public function setAuthorizationContext(array $auth_context)
     {
         $this->auth_context = $auth_context;
-        $this->cachedCurrentUser = null;
-        $this->cachedCurrentUserResolved = false;
-        $this->groupsSynched = false;
-        $this->fieldsSynched = false;
+        $this->resetCurrentUserCache();
     }
 
     /**
@@ -161,10 +161,7 @@ final class ResourceServerContext implements IResourceServerContext
     public function updateAuthContextVar(string $varName, $value):void {
         if(isset($this->auth_context[$varName])){
             $this->auth_context[$varName] = $value;
-            $this->cachedCurrentUser = null;
-            $this->cachedCurrentUserResolved = false;
-            $this->groupsSynched = false;
-            $this->fieldsSynched = false;
+            $this->resetCurrentUserCache();
         }
     }
 
@@ -183,6 +180,40 @@ final class ResourceServerContext implements IResourceServerContext
     private bool $cachedCurrentUserResolved = false;  // has resolution run at least once? (null is a valid resolved value)
     private bool $groupsSynched = false;              // has checkGroups() run for the cached user?
     private bool $fieldsSynched = false;              // has syncMemberFields() run for the cached user?
+
+    private function resetCurrentUserCache(): void
+    {
+        $this->cachedCurrentUser = null;
+        $this->cachedCurrentUserResolved = false;
+        $this->groupsSynched = false;
+        $this->fieldsSynched = false;
+    }
+
+    /**
+     * The cached Member stops being usable when the current entity manager does
+     * not know it: a retried transaction replaces the manager, and a failed one
+     * clears it. Changes made to such an instance are silently not stored.
+     */
+    private function isCachedCurrentUserDetached(): bool
+    {
+        return !is_null($this->cachedCurrentUser)
+            && !Registry::getManager(SilverstripeBaseModel::EntityManager)->contains($this->cachedCurrentUser);
+    }
+
+    /**
+     * Loads the Member inside a unit of work, so a retry works on the instance of
+     * its own entity manager.
+     *
+     * @throws EntityNotFoundException
+     */
+    private function getMemberById(int $member_id): Member
+    {
+        $member = $this->member_repository->getById($member_id);
+        if (!$member instanceof Member)
+            throw new EntityNotFoundException(sprintf("Member %s not found", $member_id));
+
+        return $member;
+    }
 
     /**
      * Resolves the Member behind the current request's OAuth2 auth context (the
@@ -212,6 +243,12 @@ final class ResourceServerContext implements IResourceServerContext
      */
     public function getCurrentUser(bool $synch_groups = true, bool $update_member_fields = true): ?Member
     {
+        // whatever detached it may also have rolled back what was synched, or even
+        // the creation of the Member, so resolve it again from scratch
+        if ($this->isCachedCurrentUserDetached()) {
+            $this->resetCurrentUserCache();
+        }
+
         // ---- PHASE A: fast path - user already resolved this request ----------
         if ($this->cachedCurrentUserResolved) {
             // Only Members carry side-effects; a cached null is returned as-is.
@@ -220,18 +257,20 @@ final class ResourceServerContext implements IResourceServerContext
                 // ($update_member_fields=false), exactly once - mirroring the
                 // deferred-groups handling below so the documented contract holds.
                 if ($update_member_fields && !$this->fieldsSynched) {
-                    $member = $this->cachedCurrentUser;
-                    $this->tx_service->transaction(function () use ($member) {
+                    $member_id = $this->cachedCurrentUser->getId();
+                    $member = $this->tx_service->transaction(function () use ($member_id) {
+                        $member = $this->getMemberById($member_id);
                         $this->syncMemberFields(
                             $member,
                             $this->getAuthContextVar(IResourceServerContext::UserEmail),
                             $this->getAuthContextVar(IResourceServerContext::UserFirstName),
                             $this->getAuthContextVar(IResourceServerContext::UserLastName)
                         );
+                        return $member;
                     });
                     // syncMemberFields() calls setFirstName()/setLastName() on the Member,
                     // which call updateAuthContextVar() and clear cachedCurrentUser/cachedCurrentUserResolved.
-                    // Restore from the local reference so the groups-sync block below
+                    // Restore from the synched instance so the groups-sync block below
                     // does not receive null.
                     $this->cachedCurrentUser = $member;
                     $this->cachedCurrentUserResolved = true;
@@ -239,9 +278,9 @@ final class ResourceServerContext implements IResourceServerContext
                 }
                 // checkGroups() may return a re-fetched instance, so reassign the cache.
                 if ($synch_groups && !$this->groupsSynched) {
-                    $member = $this->cachedCurrentUser;
+                    $member_id = $this->cachedCurrentUser->getId();
                     $this->cachedCurrentUser = $this->tx_service->transaction(
-                        fn() => $this->checkGroups($member)
+                        fn() => $this->checkGroups($this->getMemberById($member_id))
                     );
                     $this->groupsSynched = true;
                 }
@@ -282,15 +321,16 @@ final class ResourceServerContext implements IResourceServerContext
             return $this->cachedCurrentUser = null;
         }
 
+        $member_id = $member->getId();
+
         // Apply side-effects in a single transaction:
         //   - optional field sync (email / names) when $update_member_fields
-        //   - always: persist the external id + email-verified flag, and dispatch
-        //     the order-association event
+        //   - always: persist the external id + email-verified flag
         //   - optional group reconciliation when $synch_groups (checkGroups() may
         //     return a re-fetched instance, which becomes the resolved Member)
         $resolved = $this->tx_service->transaction(function () use
         (
-            $member,
+            $member_id,
             $user_email,
             $user_first_name,
             $user_last_name,
@@ -299,15 +339,19 @@ final class ResourceServerContext implements IResourceServerContext
             $synch_groups,
             $update_member_fields
         ) {
+            $member = $this->getMemberById($member_id);
+
             if($update_member_fields) {
                 $this->syncMemberFields($member, $user_email, $user_first_name, $user_last_name);
             }
 
             $member->setUserExternalId($user_external_id);
             $member->setEmailVerified($user_email_verified);
-            $this->dispatchMemberAssocSummitOrders($member->getId(), $member->getEmail());
             return $synch_groups ? $this->checkGroups($member) : $member;
         });
+
+        // outside the closure, so a retry does not queue the job again
+        $this->dispatchMemberAssocSummitOrders($resolved->getId(), $resolved->getEmail());
 
         // Cache the resolved user and record which side-effects ran, so PHASE A
         // can defer only the ones a weaker first call skipped.

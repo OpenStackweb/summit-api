@@ -639,7 +639,10 @@ final class MemberService
 
             }
 
-            $this->cache_service->setSingleValue($cache_key, 1, self::SYNCH_GROUPS_TTL);
+            // only once committed: a rollback does not undo the marker, and the retry would skip the sync
+            $this->tx_service->afterCommit(function () use ($cache_key) {
+                $this->cache_service->setSingleValue($cache_key, 1, self::SYNCH_GROUPS_TTL);
+            });
             return $member;
         });
     }

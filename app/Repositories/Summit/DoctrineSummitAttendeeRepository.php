@@ -283,6 +283,7 @@ SQL,
             'external_order_id' => 't.external_order_id',
             'company'           => 'COALESCE(e.company_name, a_c.name)',
             'member_id'         => 'm.id',
+            'summit_id'         => 's.id',
             'status'            => 'e.status',
             'email'             => <<<SQL
 COALESCE(LOWER(m.email), LOWER(e.email))

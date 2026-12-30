@@ -190,6 +190,11 @@ Route::group(array('prefix' => 'summits'), function () {
             });
         });
 
+        // before {id}, which would otherwise take "attendees" as a summit slug
+        Route::group(['prefix' => 'attendees'], function () {
+            Route::get('', ['middleware' => 'auth.user', 'uses' => 'OAuth2SummitAttendeesApiController@getAllSummitsAttendees']);
+        });
+
         Route::group(['prefix' => '{id}'], function () {
             Route::get('', 'OAuth2SummitApiController@getAllSummitByIdOrSlug');
             Route::group(['prefix' => 'registration-stats'], function () {

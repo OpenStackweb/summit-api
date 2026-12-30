@@ -13,8 +13,10 @@
  **/
 use App\Jobs\Emails\SummitAttendeeTicketRegenerateHashEmail;
 use App\Models\Foundation\Main\IGroup;
+use App\Models\ResourceServer\IAccessTokenService;
 use Illuminate\Support\Facades\App;
 use LaravelDoctrine\ORM\Facades\EntityManager;
+use models\summit\SummitAttendee;
 use models\summit\SummitAttendeeBadge;
 /**
  * Class OAuth2AttendeesApiTest
@@ -912,4 +914,136 @@ class OAuth2AttendeesApiTest extends ProtectedApiTestCase
         $this->assertResponseStatus(204);
     }
 
+
+    // GET /api/v1/summits/all/attendees
+
+    private function addMemberAttendeeOnSummit2(): SummitAttendee
+    {
+        $attendee = new SummitAttendee();
+        $attendee->setMember(self::$member);
+        // not the member's email: found by email only through its member
+        $attendee->setEmail('another.address@test.com');
+        $attendee->setFirstName(self::$member->getFirstName());
+        $attendee->setSurname(self::$member->getLastName());
+        self::$summit2->addAttendee($attendee);
+        self::$em->persist(self::$summit2);
+        self::$em->flush();
+        return $attendee;
+    }
+
+    private function actAsMemberOf(string $group): void
+    {
+        self::setMemberDefaultGroup($group);
+        // the default stub reports the administrators IdP group, which would make isAdmin() true
+        self::$service = new AccessTokenServiceStub([['slug' => $group]]);
+        App::singleton(IAccessTokenService::class, function () { return self::$service; });
+        self::$service->setUserId(self::$member->getUserExternalId());
+        self::$service->setUserExternalId(self::$member->getUserExternalId());
+        self::$service->setUserEmail(self::$member->getEmail());
+        self::$service->setUserFirstName(self::$member->getFirstName());
+        self::$service->setUserLastName(self::$member->getLastName());
+    }
+
+    private function getAllSummitsAttendees(array $params)
+    {
+        $response = $this->action(
+            "GET",
+            "OAuth2SummitAttendeesApiController@getAllSummitsAttendees",
+            $params,
+            [],
+            [],
+            [],
+            $this->getAuthHeaders()
+        );
+        return json_decode($response->getContent());
+    }
+
+    private static function summitIdsOf($page): array
+    {
+        // expand=summit replaces summit_id with the summit object
+        $ids = array_map(function ($attendee) { return $attendee->summit_id ?? $attendee->summit->id; }, $page->data);
+        sort($ids);
+        return $ids;
+    }
+
+    public function testGetAllSummitsAttendeesByMemberIdSpansSummits(){
+        $this->addMemberAttendeeOnSummit2();
+
+        $page = $this->getAllSummitsAttendees([
+            'filter' => 'member_id==' . self::$member->getId(),
+            'expand' => 'summit,tickets,tickets.badge,tickets.ticket_type',
+        ]);
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals(2, $page->total);
+        $this->assertEquals([self::$summit->getId(), self::$summit2->getId()], self::summitIdsOf($page));
+        foreach ($page->data as $attendee) {
+            $this->assertIsObject($attendee->summit);
+        }
+    }
+
+    public function testGetAllSummitsAttendeesByEmail(){
+        $this->addMemberAttendeeOnSummit2();
+
+        $page = $this->getAllSummitsAttendees(['filter' => 'email==' . self::$member->getEmail()]);
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals(2, $page->total);
+        $this->assertEquals([self::$summit->getId(), self::$summit2->getId()], self::summitIdsOf($page));
+
+        // attendee without a member, matched on its own email
+        $page = $this->getAllSummitsAttendees(['filter' => [
+            'email==memberless@test.com',
+            'summit_id==' . self::$summit->getId(),
+        ]]);
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals(1, $page->total);
+        $this->assertEquals('memberless@test.com', $page->data[0]->email);
+    }
+
+    public function testGetAllSummitsAttendeesBySummitIdList(){
+        $this->addMemberAttendeeOnSummit2();
+
+        $page = $this->getAllSummitsAttendees([
+            'filter' => [
+                sprintf('summit_id==%s||%s', self::$summit->getId(), self::$summit2->getId()),
+                'first_name=@Sebas',
+            ],
+            'order' => '+summit_id',
+        ]);
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals([self::$summit->getId(), self::$summit2->getId()], array_values(array_unique(self::summitIdsOf($page))));
+    }
+
+    public function testGetAllSummitsAttendeesSummitAdminOnlyGetsAllowedSummits(){
+        $this->addMemberAttendeeOnSummit2();
+        $this->actAsMemberOf(IGroup::SummitAdministrators);
+        // scope the member to self::$summit only
+        self::$summit_permission_group->addMember(self::$member);
+        self::$em->persist(self::$summit_permission_group);
+        self::$em->flush();
+        $this->assertFalse(self::$member->isAdmin());
+
+        $page = $this->getAllSummitsAttendees(['filter' => 'member_id==' . self::$member->getId()]);
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals(1, $page->total);
+        $this->assertEquals([self::$summit->getId()], self::summitIdsOf($page));
+
+        // asking for the other summit explicitly does not get around it
+        $page = $this->getAllSummitsAttendees(['filter' => 'summit_id==' . self::$summit2->getId()]);
+
+        $this->assertResponseStatus(200);
+        $this->assertEquals(0, $page->total);
+    }
+
+    public function testGetAllSummitsAttendeesSponsorForbidden(){
+        $this->actAsMemberOf(IGroup::Sponsors);
+
+        $this->getAllSummitsAttendees(['filter' => 'member_id==' . self::$member->getId()]);
+
+        $this->assertResponseStatus(403);
+    }
 }

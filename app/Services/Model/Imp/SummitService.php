@@ -2150,6 +2150,9 @@ final class SummitService
             if (is_null($event))
                 throw new EntityNotFoundException(sprintf("Event %s not found.", $event_id));
 
+            if ($event->getSummit()->getIdentifier() !== $summit->getIdentifier())
+                throw new ValidationException(sprintf("Event %s does not belongs to summit id %s.", $event_id, $summit->getIdentifier()));
+
             $event_clone = SummitEventFactory::build($event->getType(), $summit);
 
             $event_clone->setTitle($event->getTitle());

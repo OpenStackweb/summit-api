@@ -689,6 +689,25 @@ CSV;
         $this->assertFalse(Storage::disk('local')->exists($clone_private_path));
     }
 
+    public function testCloneEventRejectsEventFromAnotherSummit(): void
+    {
+        Storage::fake('local');
+        Bus::fake();
+        [$presentation] = $this->presentationWithModernMediaUpload();
+
+        try {
+            App::make(ISummitService::class)->cloneEvent(self::$summit2, $presentation->getId());
+            $this->fail('an event was cloned into a summit it does not belong to');
+        } catch (ValidationException $ex) {
+            $this->assertSame(
+                sprintf('Event %s does not belongs to summit id %s.', $presentation->getId(), self::$summit2->getId()),
+                $ex->getMessage()
+            );
+        }
+
+        Bus::assertNotDispatched(CopyClonedMediaUploadFilesJob::class);
+    }
+
     public function testCloneEventWithoutMediaUploadsQueuesNothing(): void
     {
         Bus::fake();

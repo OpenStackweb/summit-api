@@ -30,10 +30,15 @@ trait ForcesTransactionRetry
     /**
      * Fails one flush. Arm it right before the call under test, then check
      * assertTransactionWasRetried().
+     *
+     * @param int $skip_flushes outermost flushes to let through first, when the
+     *        call under test runs other transactions before the one to retry
      */
-    private function forceOneTransactionRetry(): void
+    private function forceOneTransactionRetry(int $skip_flushes = 0): void
     {
-        $this->forceTransactionRetryWhen(fn() => true);
+        $this->forceTransactionRetryWhen(function () use (&$skip_flushes) {
+            return $skip_flushes-- <= 0;
+        });
     }
 
     /**

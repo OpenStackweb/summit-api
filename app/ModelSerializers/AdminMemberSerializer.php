@@ -25,7 +25,9 @@ class AdminMemberSerializer extends AbstractMemberSerializer
         'Email' => 'email:json_string',
         'SecondEmail' => 'second_email:json_string',
         'ThirdEmail' => 'third_email:json_string',
-        'UserExternalId' => 'user_external_id:json_int'
+        'UserExternalId' => 'user_external_id:json_int',
+        // lets a service caller hide the company the way PublicMemberSerializer does
+        'PublicProfileShowBio' => 'public_profile_show_bio:json_boolean',
     ];
 
     protected static $allowed_relations = [

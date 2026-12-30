@@ -24,6 +24,7 @@
         "caseyamcl/guzzle_retry_middleware": "^2.6",
         "cocur/slugify": "^2.3",
         "darkaonline/l5-swagger": "^9.0",
+        "doctrine/dbal": "~3.10.7",
         "eluceo/ical": "^0.15.0",
         "ezyang/htmlpurifier": "v4.17.0",
         "firebase/php-jwt": "v7.2.1",

@@ -77,8 +77,8 @@ Route::group(['prefix' => 'files'], function () {
     Route::post('upload', 'OAuth2ChunkedFilesApiController@uploadFile');
 });
 
-// members
-Route::group(['prefix' => 'members'], function () {
+// members, anonymous directory: off unless PUBLIC_MEMBER_DIRECTORY_ENABLED is set
+Route::group(['prefix' => 'members', 'middleware' => 'public.member.directory'], function () {
     Route::get('', 'OAuth2MembersApiController@getAll');
     Route::group(['prefix' => 'all'], function () {
         Route::group(['prefix' => 'companies'], function () {

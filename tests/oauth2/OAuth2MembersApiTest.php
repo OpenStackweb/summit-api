@@ -12,8 +12,11 @@
  * limitations under the License.
  **/
 use App\Models\Foundation\Main\IGroup;
+use App\Models\ResourceServer\IAccessTokenService;
+use Illuminate\Support\Facades\App;
 use models\main\Group;
 use models\main\LegalAgreement;
+use Illuminate\Support\Facades\Config;
 use Mockery;
 use DateTime;
 /**
@@ -589,6 +592,8 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
     }
 
     public function testGetMemberById(){
+        // getById exists only on the public route, which the directory flag turns off by default
+        Config::set('members.public_directory_enabled', true);
         $params = [
             'member_id' => self::$member->getId(),
         ];
@@ -803,5 +808,242 @@ final class OAuth2MembersApiTest extends ProtectedApiTestCase
         $this->assertResponseStatus(201);
         $member = json_decode($content);
         $this->assertNotNull($member);
+    }
+
+    private const PublicMemberRoutes = [
+        '/api/public/v1/members',
+        '/api/public/v1/members/all/companies',
+    ];
+
+    private function publicMemberRoutes(): array
+    {
+        return array_merge(self::PublicMemberRoutes, ['/api/public/v1/members/' . self::$member->getId()]);
+    }
+
+    /**
+     * Loads config/members.php with $name absent from every source env() reads
+     * (putenv, $_ENV, $_SERVER), then puts back whatever the environment held.
+     */
+    private static function loadMembersConfigWithoutEnv(string $name): array
+    {
+        $saved_getenv = getenv($name);
+        $had_env = array_key_exists($name, $_ENV);
+        $saved_env = $_ENV[$name] ?? null;
+        $had_server = array_key_exists($name, $_SERVER);
+        $saved_server = $_SERVER[$name] ?? null;
+
+        putenv($name);
+        unset($_ENV[$name], $_SERVER[$name]);
+        try {
+            return require config_path('members.php');
+        } finally {
+            if ($saved_getenv !== false) putenv("{$name}={$saved_getenv}");
+            if ($had_env) $_ENV[$name] = $saved_env;
+            if ($had_server) $_SERVER[$name] = $saved_server;
+        }
+    }
+
+    public function testPublicMemberDirectoryIsOffWhenTheFlagIsUnset()
+    {
+        $defaults = self::loadMembersConfigWithoutEnv('PUBLIC_MEMBER_DIRECTORY_ENABLED');
+        $this->assertFalse($defaults['public_directory_enabled']);
+
+        Config::set('members.public_directory_enabled', $defaults['public_directory_enabled']);
+
+        foreach ($this->publicMemberRoutes() as $route) {
+            $response = $this->call('GET', $route);
+            $this->assertEquals(404, $response->getStatusCode(), $route);
+        }
+    }
+
+    public function testPublicMemberDirectoryIsOffWhenTheFlagIsFalse()
+    {
+        Config::set('members.public_directory_enabled', false);
+
+        foreach ($this->publicMemberRoutes() as $route) {
+            $response = $this->call('GET', $route, ['filter' => ['first_name==' . self::$member->getFirstName()]]);
+            $this->assertEquals(404, $response->getStatusCode(), $route);
+            $this->assertStringNotContainsString(self::$member->getFirstName(), $response->getContent(), $route);
+        }
+    }
+
+    public function testPublicMemberDirectoryWorksWhenTheFlagIsTrue()
+    {
+        Config::set('members.public_directory_enabled', true);
+
+        foreach ($this->publicMemberRoutes() as $route) {
+            $response = $this->call('GET', $route);
+            $this->assertEquals(200, $response->getStatusCode(), $route . ' ' . $response->getContent());
+        }
+
+        $response = $this->call('GET', '/api/public/v1/members/' . self::$member->getId());
+        $this->assertEquals(self::$member->getId(), json_decode($response->getContent())->id);
+    }
+
+    public function testGetMemberCompaniesWithAccessToken()
+    {
+        Config::set('members.public_directory_enabled', false);
+
+        $response = $this->call(
+            'GET',
+            '/api/v1/members/all/companies',
+            ['filter' => ['company@@FN'], 'order' => '+company'],
+            [],
+            [],
+            $this->getAuthHeaders()
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $companies = json_decode($response->getContent());
+        $this->assertEquals(1, $companies->total);
+        $this->assertEquals('FNTECH', $companies->data[0]->company);
+    }
+
+    public function testGetMemberCompaniesWithoutAccessTokenIsRejected()
+    {
+        $response = $this->call('GET', '/api/v1/members/all/companies');
+
+        // the bearer token validator refuses a request without a token as invalid_request
+        $this->assertEquals(400, $response->getStatusCode(), $response->getContent());
+    }
+
+    private function getMembersWithToken(array $filter): \Illuminate\Testing\TestResponse
+    {
+        return $this->call(
+            'GET',
+            '/api/v1/members',
+            ['filter' => $filter, 'per_page' => 5],
+            [],
+            [],
+            $this->getAuthHeaders()
+        );
+    }
+
+    public function testGetMembersBySeveralIds()
+    {
+        $ids = [self::$member->getId(), self::$member2->getId()];
+
+        $response = $this->getMembersWithToken(['id==' . implode('||', $ids)]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(2, $page->total);
+        $returned = array_map(fn($m) => $m->id, $page->data);
+        sort($returned);
+        sort($ids);
+        $this->assertEquals($ids, $returned);
+    }
+
+    public function testGetMembersByOneId()
+    {
+        $response = $this->getMembersWithToken(['id==' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $this->assertEquals(self::$member2->getId(), $page->data[0]->id);
+    }
+
+    public function testGetMembersByUnknownIdIsEmpty()
+    {
+        $response = $this->getMembersWithToken(['id==999999999']);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $this->assertEquals(0, json_decode($response->getContent())->total);
+    }
+
+    public function testGetMembersByNonIntegerIdIsRejected()
+    {
+        $response = $this->getMembersWithToken(['id==abc']);
+
+        $this->assertEquals(412, $response->getStatusCode(), $response->getContent());
+        // rejected by the integer rule, not because id is an unknown filter
+        $this->assertStringNotContainsString('is not allowed', $response->getContent());
+    }
+
+    public function testGetMembersReturnsTheShowBioSettingAndTheCompanyToAdmins()
+    {
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        $response = $this->getMembersWithToken(['id==' . self::$member->getId() . '||' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $by_id = [];
+        foreach (json_decode($response->getContent())->data as $m) $by_id[$m->id] = $m;
+
+        // the test token carries the administrators group, so the admin serializer answers
+        $shown = $by_id[self::$member->getId()];
+        $hidden = $by_id[self::$member2->getId()];
+        $this->assertTrue(property_exists($shown, 'email'));
+        $this->assertTrue($shown->public_profile_show_bio);
+        $this->assertFalse($hidden->public_profile_show_bio);
+        // the admin answer does not mask the company: the caller decides with the setting
+        $this->assertEquals('Tipit', $shown->company);
+        $this->assertEquals('FNTECH', $hidden->company);
+    }
+
+    public function testGetMembersReturnsTheShowBioSettingAndTheCompanyToAServiceToken()
+    {
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+        // a client-credentials token with no user, as attendee-networking-api sends
+        App::singleton(IAccessTokenService::class, AccessTokenServiceStub2::class);
+
+        $response = $this->getMembersWithToken(['id==' . self::$member2->getId()]);
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $hidden = $page->data[0];
+        // with no user on the token, only the service branch picks the admin serializer
+        $this->assertTrue(property_exists($hidden, 'email'));
+        $this->assertFalse($hidden->public_profile_show_bio);
+        $this->assertEquals('FNTECH', $hidden->company);
+    }
+
+    public function testPublicMemberLookupStillHidesTheCompanyWhenTheBioIsHidden()
+    {
+        Config::set('members.public_directory_enabled', true);
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        // no fields projection: the default public answer must not carry the setting
+        $response = $this->call(
+            'GET',
+            '/api/public/v1/members/' . self::$member2->getId(),
+            ['relations' => 'none']
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $member = json_decode($response->getContent());
+        $this->assertSame('', $member->company);
+        $this->assertFalse(property_exists($member, 'public_profile_show_bio'));
+    }
+
+    public function testPublicMemberListFiltersByIdAndHidesTheCompanyWhenTheBioIsHidden()
+    {
+        Config::set('members.public_directory_enabled', true);
+        self::$member2->setPublicProfileShowBio(false);
+        self::$em->persist(self::$member2);
+        self::$em->flush();
+
+        $response = $this->call(
+            'GET',
+            '/api/public/v1/members',
+            ['filter' => ['id==' . self::$member2->getId()], 'per_page' => 5, 'relations' => 'none']
+        );
+
+        $this->assertEquals(200, $response->getStatusCode(), $response->getContent());
+        $page = json_decode($response->getContent());
+        $this->assertEquals(1, $page->total);
+        $member = $page->data[0];
+        $this->assertEquals(self::$member2->getId(), $member->id);
+        $this->assertSame('', $member->company);
+        $this->assertFalse(property_exists($member, 'public_profile_show_bio'));
+        $this->assertFalse(property_exists($member, 'email'));
     }
 }

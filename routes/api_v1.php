@@ -52,6 +52,10 @@ Route::group(['prefix' => 'members'], function () {
         });
     });
 
+    Route::group(['prefix' => 'all'], function () {
+        Route::get('companies', 'OAuth2MembersApiController@getAllCompanies');
+    });
+
     Route::group(['prefix' => '{member_id}'], function () {
 
         Route::group(['prefix' => 'affiliations'], function () {

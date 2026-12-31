@@ -173,69 +173,65 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         $this->assertEquals($winner_member_id(), $attendee->getMemberId());
     }
 
-    public function testIngestionThatLosesTheRaceForANewExtraQuestionUsesTheQuestionOfTheWinner(): void
+    public function testIngestionThatCreatesAQuestionAndABadgeFeatureDoesNotWaitForASharedLockOnTheSummitRow(): void
     {
-        $winner_question_id = null;
+        // the lock the insert of an order holds on the summit through its foreign key
+        $this->holdSharedLockOn('Summit', self::$summit->getId());
+        self::$em->getConnection()->executeStatement('SET SESSION innodb_lock_wait_timeout = ' . self::LockWaitTimeoutInSeconds);
         $feed = $this->feed();
-        // the feed is asked right after the ingestion looked the question up and did not find it:
-        // another ingestion commits the same question at that point
-        $feed->shouldReceive('shouldCreateExtraQuestions')->andReturnUsing(function () use (&$winner_question_id) {
-            if (is_null($winner_question_id)) {
-                $this->other_session->insert('ExtraQuestionType', [
-                    'ClassName' => 'SummitOrderExtraQuestionType',
-                    'Created' => '2026-01-01 00:00:00',
-                    'LastEdited' => '2026-01-01 00:00:00',
-                    'Name' => self::NewQuestionExternalId,
-                    'Type' => ExtraQuestionTypeConstants::TextQuestionType,
-                    'Label' => self::NewQuestionExternalId,
-                ]);
-                $winner_question_id = intval($this->other_session->lastInsertId());
-                $this->other_session->insert('SummitOrderExtraQuestionType', [
-                    'ID' => $winner_question_id,
-                    '`Usage`' => SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
-                    'Printable' => 1,
-                    'ExternalId' => self::NewQuestionExternalId,
-                    'SummitID' => self::$summit->getId(),
-                ]);
-            }
-            return true;
-        });
-        $external_attendee = $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId);
-        $external_attendee['answers'] = [['question_id' => self::NewQuestionExternalId, 'answer' => 'an answer']];
-        // as in a worker, the summit comes from the database: its questions are looked up there
-        // and not among the ones this test already holds in memory
-        self::$em->clear();
+        $feed->shouldReceive('shouldCreateExtraQuestions')->andReturn(true);
 
-        $attendee = $this->ingest($external_attendee, $feed);
+        $attendee = $this->ingest($this->externalAttendeeWithANewQuestionAndANewBadgeFeature(), $feed);
 
-        $this->assertNotNull($winner_question_id, 'the other ingestion did not run');
         $this->assertInstanceOf(SummitAttendee::class, $attendee);
-        $this->assertEquals(1, $this->countRows(
-            'SummitOrderExtraQuestionType', 'SummitID = ? AND ExternalId = ?', [self::$summit->getId(), self::NewQuestionExternalId]
-        ));
-        $this->assertEquals(1, $this->countRows(
-            'ExtraQuestionAnswer a INNER JOIN SummitOrderExtraQuestionAnswer s ON s.ID = a.ID',
-            's.SummitAttendeeID = ? AND a.QuestionID = ?',
-            [$attendee->getId(), $winner_question_id]
-        ));
+        $this->assertEquals(1, $this->countQuestions(self::NewQuestionExternalId));
+        $this->assertEquals(1, $this->countBadgeFeatures(self::NewBadgeFeature));
     }
 
-    public function testIngestionCreatesANewBadgeFeatureWhileItHoldsTheSummitRow(): void
+    public function testIngestionThatLosesTheRaceForANewExtraQuestionUsesTheQuestionOfTheWinner(): void
     {
-        // what stops another ingestion from creating the same badge feature at the same time
-        $summit_row_is_held = null;
-        $this->beforeStoringA(SummitBadgeFeatureType::class, function () use (&$summit_row_is_held) {
-            $summit_row_is_held = $this->isRowLocked('Summit', self::$summit->getId());
+        // as in a worker that starts: the summit comes from the database and its questions are looked up there
+        self::$em->clear();
+
+        $this->assertTheQuestionAnotherIngestionCreatesFirstIsUsed();
+    }
+
+    public function testIngestionThatHoldsTheQuestionsInMemoryAndLosesTheRaceUsesTheQuestionOfTheWinner(): void
+    {
+        // as in a worker that already ingested attendees of this summit: its questions are in memory,
+        // and the one another ingestion commits now is not among them
+        self::$summit->getOrderExtraQuestions()->toArray();
+
+        $this->assertTheQuestionAnotherIngestionCreatesFirstIsUsed();
+    }
+
+    public function testIngestionThatLosesTheRaceForANewBadgeFeatureUsesTheFeatureOfTheWinner(): void
+    {
+        $winner_feature_id = null;
+        // another ingestion commits the same badge feature after this one looked it up and did not find it
+        $this->beforeStoringA(SummitBadgeFeatureType::class, function () use (&$winner_feature_id) {
+            $this->other_session->insert('SummitBadgeFeatureType', [
+                'ClassName' => 'SummitBadgeFeatureType',
+                'Created' => '2026-01-01 00:00:00',
+                'LastEdited' => '2026-01-01 00:00:00',
+                'Name' => self::NewBadgeFeature,
+                'SummitID' => self::$summit->getId(),
+            ]);
+            $winner_feature_id = intval($this->other_session->lastInsertId());
         });
         $external_attendee = $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId);
         $external_attendee['profile']['badge_feature'] = self::NewBadgeFeature;
 
         $attendee = $this->ingest($external_attendee, $this->feed());
 
+        $this->assertNotNull($winner_feature_id, 'the other ingestion did not run');
         $this->assertInstanceOf(SummitAttendee::class, $attendee);
-        $this->assertTrue($summit_row_is_held, 'the badge feature was created without the lock on the summit row');
+        $this->assertEquals(1, $this->countBadgeFeatures(self::NewBadgeFeature));
         $this->assertEquals(1, $this->countRows(
-            'SummitBadgeFeatureType', 'SummitID = ? AND Name = ?', [self::$summit->getId(), self::NewBadgeFeature]
+            'SummitAttendeeBadge_Features f INNER JOIN SummitAttendeeBadge b ON b.ID = f.SummitAttendeeBadgeID'
+            . ' INNER JOIN SummitAttendeeTicket t ON t.ID = b.TicketID',
+            't.OwnerID = ? AND f.SummitBadgeFeatureTypeID = ?',
+            [$attendee->getId(), $winner_feature_id]
         ));
     }
 
@@ -412,6 +408,60 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         return $external_attendee;
     }
 
+    private function externalAttendeeWithANewQuestionAndANewBadgeFeature(): array
+    {
+        $external_attendee = $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId);
+        $external_attendee['answers'] = [['question_id' => self::NewQuestionExternalId, 'answer' => 'an answer']];
+        $external_attendee['profile']['badge_feature'] = self::NewBadgeFeature;
+
+        return $external_attendee;
+    }
+
+    /**
+     * Another ingestion commits a question right after this one looked it up and did not find it. This one
+     * has to end with its answer on that question, and the summit with one question of that external id.
+     */
+    private function assertTheQuestionAnotherIngestionCreatesFirstIsUsed(): void
+    {
+        $winner_question_id = null;
+        $feed = $this->feed();
+        // the feed is asked right after the lookup that did not find the question
+        $feed->shouldReceive('shouldCreateExtraQuestions')->andReturnUsing(function () use (&$winner_question_id) {
+            if (is_null($winner_question_id)) {
+                $this->other_session->insert('ExtraQuestionType', [
+                    'ClassName' => 'SummitOrderExtraQuestionType',
+                    'Created' => '2026-01-01 00:00:00',
+                    'LastEdited' => '2026-01-01 00:00:00',
+                    'Name' => self::NewQuestionExternalId,
+                    'Type' => ExtraQuestionTypeConstants::TextQuestionType,
+                    'Label' => self::NewQuestionExternalId,
+                ]);
+                $winner_question_id = intval($this->other_session->lastInsertId());
+                $this->other_session->insert('SummitOrderExtraQuestionType', [
+                    'ID' => $winner_question_id,
+                    '`Usage`' => SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+                    'Printable' => 1,
+                    'ExternalId' => self::NewQuestionExternalId,
+                    'SummitID' => self::$summit->getId(),
+                ]);
+            }
+            return true;
+        });
+        $external_attendee = $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId);
+        $external_attendee['answers'] = [['question_id' => self::NewQuestionExternalId, 'answer' => 'an answer']];
+
+        $attendee = $this->ingest($external_attendee, $feed);
+
+        $this->assertNotNull($winner_question_id, 'the other ingestion did not run');
+        $this->assertInstanceOf(SummitAttendee::class, $attendee);
+        $this->assertEquals(1, $this->countQuestions(self::NewQuestionExternalId));
+        $this->assertEquals(1, $this->countRows(
+            'ExtraQuestionAnswer a INNER JOIN SummitOrderExtraQuestionAnswer s ON s.ID = a.ID',
+            's.SummitAttendeeID = ? AND a.QuestionID = ?',
+            [$attendee->getId(), $winner_question_id]
+        ));
+    }
+
     /**
      * The IDP knows the user of this e-mail and no member exists for it yet. Another ingestion commits that
      * member after this one looked it up and did not find it, and before this one stores its own.
@@ -472,6 +522,16 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
     private function countOrders(string $external_order_id): int
     {
         return $this->countRows('SummitOrder', 'SummitID = ? AND ExternalId = ?', [self::$summit->getId(), $external_order_id]);
+    }
+
+    private function countQuestions(string $external_id): int
+    {
+        return $this->countRows('SummitOrderExtraQuestionType', 'SummitID = ? AND ExternalId = ?', [self::$summit->getId(), $external_id]);
+    }
+
+    private function countBadgeFeatures(string $name): int
+    {
+        return $this->countRows('SummitBadgeFeatureType', 'SummitID = ? AND Name = ?', [self::$summit->getId(), $name]);
     }
 
     private function countRows(string $table, string $where, array $params): int

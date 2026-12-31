@@ -40,15 +40,6 @@ interface IBaseRepository
     public function getByIdExclusiveLock($id, bool $refresh = false);
 
     /**
-     * Takes a write lock on the row of an entity that is already loaded and keeps it until the
-     * transaction ends. The entity is not read again: what it holds in memory, pending changes
-     * included, is kept.
-     * @param IEntity $entity
-     * @return void
-     */
-    public function lockExclusive($entity): void;
-
-    /**
      * @param IEntity $entity
      * @param bool $sync
      * @return void

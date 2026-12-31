@@ -403,13 +403,8 @@ final class RegistrationIngestionService
 
                         if(!$feed->shouldCreateExtraQuestions())
                             continue;
-                        // else we should auto create the question as text, unless another ingestion did it first
-                        $question = $this->lockSummitAndLookUpAgain($summit, function () use ($summit, $external_question_id) {
-                            return $summit->getExtraQuestionTypeByExternalId($external_question_id);
-                        });
-                    }
-
-                    if (is_null($question)) {
+                        // else we should auto create the question as text. If another ingestion creates
+                        // it first, the unique index refuses this one and the attendee is run again
                         Log::debug(sprintf("RegistrationIngestionService::ingestSummit creating question ( external id %s )", $external_question_id));
 
                         $question = SummitOrderExtraQuestionTypeFactory::build([
@@ -497,13 +492,8 @@ final class RegistrationIngestionService
                     );
                     $badge_feature = $summit->getFeatureTypeByName($badge_feature_name);
                     if(is_null($badge_feature)){
-                        // unless another ingestion created it first
-                        $badge_feature = $this->lockSummitAndLookUpAgain($summit, function () use ($summit, $badge_feature_name) {
-                            return $summit->getFeatureTypeByName($badge_feature_name);
-                        });
-                    }
-                    if(is_null($badge_feature)){
-                        // create it
+                        // create it. If another ingestion creates it first, the unique index refuses
+                        // this one and the attendee is run again
                         Log::debug
                         (
                             sprintf
@@ -539,9 +529,9 @@ final class RegistrationIngestionService
                 return $attendee;
             });
         } catch (UniqueConstraintViolationException $ex) {
-            // another ingestion created the same external order ( unique index on SummitOrder
-            // SummitID, ExternalId ) or registered the same member first: run it once more, this
-            // time the order or the member is found
+            // another ingestion created the same external order, extra question or badge feature
+            // ( each has a unique index per summit ) or registered the same member first: run it
+            // once more, this time what the other ingestion created is found
             Log::warning
             (
                 sprintf
@@ -751,20 +741,5 @@ final class RegistrationIngestionService
             Log::warning($ex);
         }
         return null;
-    }
-
-    /**
-     * Extra questions and badge features have no unique index: what stops two ingestions from
-     * creating the same one is the write lock on the row of their summit. It is taken only when one
-     * is missing, and the lookup runs again for what another ingestion created in the meantime.
-     *
-     * @param Summit $summit
-     * @param callable $lookup
-     * @return mixed|null what the lookup finds once the summit row is locked
-     */
-    private function lockSummitAndLookUpAgain(Summit $summit, callable $lookup)
-    {
-        $this->summit_repository->lockExclusive($summit);
-        return $lookup();
     }
 }

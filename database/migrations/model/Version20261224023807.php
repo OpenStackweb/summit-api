@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
  * is refused with a duplicate key error.
  *
  * Orders without an external id (ExternalId IS NULL) are not limited by it. The index
- * also serves that lookup, which was a full table scan.
+ * also serves that lookup, which read every order of the summit through the SummitID index.
  *
  * @package Database\Migrations\Model
  */

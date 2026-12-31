@@ -27,9 +27,9 @@ interface IRegistrationIngestionService
 
     /**
      * @param Summit $summit
-     * @return void
+     * @return int the number of attendees that could not be ingested
      */
-    public function ingestSummit(Summit $summit):void;
+    public function ingestSummit(Summit $summit): int;
 
     /**
      * @param int $summit_id

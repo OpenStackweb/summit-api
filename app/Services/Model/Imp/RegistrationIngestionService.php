@@ -34,6 +34,7 @@ use libs\utils\ITransactionService;
 use models\exceptions\ValidationException;
 use models\main\ICompanyRepository;
 use models\main\IMemberRepository;
+use models\main\Member;
 use models\summit\factories\SummitAttendeeFactory;
 use models\summit\ISummitAttendeeRepository;
 use models\summit\ISummitAttendeeTicketRepository;
@@ -196,58 +197,7 @@ final class RegistrationIngestionService
                 $first_name = trim($external_attendee_profile['first_name']);
                 $last_name = trim($external_attendee_profile['last_name']);
                 $company = isset($external_attendee_profile['company']) ? trim($external_attendee_profile['company']) : '';
-                $attendee_owner = $this->member_repository->getByEmail($attendee_email);
-
-                if (is_null($attendee_owner)) {
-                    // check if we have an external one
-                    try {
-                        Log::debug
-                        (
-                            sprintf
-                            (
-                                "RegistrationIngestionService::ingestSummit attendee owner does not exist for email %s, trying to get it externally"
-                                , $attendee_email
-                            )
-                        );
-
-                        $user = $this->member_service->checkExternalUser($attendee_email);
-
-                        if (!is_null($user)) {
-                            // we have a user on idp
-                            $external_id = $user['id'];
-                            Log::debug
-                            (
-                                sprintf
-                                (
-                                    "RegistrationIngestionService::ingestSummit got external user %s for email %s",
-                                    $external_id, $attendee_email
-                                )
-                            );
-
-                            try {
-                                // possible race condition
-                                $attendee_owner = $this->member_service->registerExternalUser
-                                (
-                                    new ExternalUserDTO
-                                    (
-                                        $external_id,
-                                        $user['email'],
-                                        $user['first_name'],
-                                        $user['last_name'],
-                                        boolval($user['active']),
-                                        boolval($user['email_verified'])
-                                    )
-                                );
-                            } catch (\Exception $ex) {
-                                // race condition lost, try to get it
-                                Log::warning($ex);
-                                $attendee_owner = $this->member_repository->getByExternalIdExclusiveLock(intval($external_id));
-                            }
-                        }
-                    } catch (Exception $ex) {
-                        Log::warning($ex);
-                    }
-                }
+                $attendee_owner = $this->getMemberByEmailOrRegisterItFromTheIDP($attendee_email);
 
                 Log::debug
                 (
@@ -333,58 +283,7 @@ final class RegistrationIngestionService
 
                     $order->generateNumber();
 
-                    $owner = $this->member_repository->getByEmail($owner_order_email);
-
-                    if (is_null($owner)) {
-                        // check if we have an external one
-                        try {
-                            Log::debug
-                            (
-                                sprintf
-                                (
-                                    "RegistrationIngestionService::ingestSummit order owner does not exist for email %s, trying to get it externally"
-                                    , $owner_order_email
-                                )
-                            );
-
-                            $user = $this->member_service->checkExternalUser($owner_order_email);
-
-                            if (!is_null($user)) {
-                                // we have a user on idp
-                                $external_id = $user['id'];
-                                Log::debug
-                                (
-                                    sprintf
-                                    (
-                                        "RegistrationIngestionService::ingestSummit got external user %s for email %s",
-                                        $external_id, $owner_order_email
-                                    )
-                                );
-
-                                try {
-                                    // possible race condition
-                                    $owner = $this->member_service->registerExternalUser
-                                    (
-                                        new ExternalUserDTO
-                                        (
-                                            $external_id,
-                                            $user['email'],
-                                            $user['first_name'],
-                                            $user['last_name'],
-                                            boolval($user['active']),
-                                            boolval($user['email_verified'])
-                                        )
-                                    );
-                                } catch (\Exception $ex) {
-                                    // race condition lost, try to get it
-                                    Log::warning($ex);
-                                    $owner = $this->member_repository->getByExternalIdExclusiveLock(intval($external_id));
-                                }
-                            }
-                        } catch (Exception $ex) {
-                            Log::warning($ex);
-                        }
-                    }
+                    $owner = $this->getMemberByEmailOrRegisterItFromTheIDP($owner_order_email);
 
                     if (!is_null($owner)) {
                         $owner->addSummitRegistrationOrder($order);
@@ -504,8 +403,13 @@ final class RegistrationIngestionService
 
                         if(!$feed->shouldCreateExtraQuestions())
                             continue;
-                        // else we should auto create the question as text
+                        // else we should auto create the question as text, unless another ingestion did it first
+                        $question = $this->lockSummitAndLookUpAgain($summit, function () use ($summit, $external_question_id) {
+                            return $summit->getExtraQuestionTypeByExternalId($external_question_id);
+                        });
+                    }
 
+                    if (is_null($question)) {
                         Log::debug(sprintf("RegistrationIngestionService::ingestSummit creating question ( external id %s )", $external_question_id));
 
                         $question = SummitOrderExtraQuestionTypeFactory::build([
@@ -593,6 +497,12 @@ final class RegistrationIngestionService
                     );
                     $badge_feature = $summit->getFeatureTypeByName($badge_feature_name);
                     if(is_null($badge_feature)){
+                        // unless another ingestion created it first
+                        $badge_feature = $this->lockSummitAndLookUpAgain($summit, function () use ($summit, $badge_feature_name) {
+                            return $summit->getFeatureTypeByName($badge_feature_name);
+                        });
+                    }
+                    if(is_null($badge_feature)){
                         // create it
                         Log::debug
                         (
@@ -629,8 +539,9 @@ final class RegistrationIngestionService
                 return $attendee;
             });
         } catch (UniqueConstraintViolationException $ex) {
-            // another ingestion created the same external order first ( unique index on SummitOrder
-            // SummitID, ExternalId ): run it once more, this time the order is found
+            // another ingestion created the same external order ( unique index on SummitOrder
+            // SummitID, ExternalId ) or registered the same member first: run it once more, this
+            // time the order or the member is found
             Log::warning
             (
                 sprintf
@@ -666,9 +577,10 @@ final class RegistrationIngestionService
 
     /**
      * @param Summit $summit
+     * @return int the number of attendees that could not be ingested
      * @throws \Exception
      */
-    public function ingestSummit(Summit $summit): void
+    public function ingestSummit(Summit $summit): int
     {
         try {
             $start = time();
@@ -762,9 +674,97 @@ final class RegistrationIngestionService
                     , $summit_id
                 )
             );
+
+            return $failed_attendees;
         } catch (Exception $ex) {
             Log::warning(sprintf("error external feed for summit id %s", $summit->getId()));
             Log::warning($ex);
         }
+        return 0;
+    }
+
+    /**
+     * The member of an e-mail. When there is none and the IDP has a user for that e-mail, that
+     * user is registered as a member.
+     *
+     * @param string $email
+     * @return Member|null
+     * @throws UniqueConstraintViolationException another ingestion registered the same user first.
+     * The failed insert closed the EntityManager, so this transaction cannot go on:
+     * ingestExternalAttendee runs it again and that run finds the member.
+     */
+    private function getMemberByEmailOrRegisterItFromTheIDP(string $email): ?Member
+    {
+        $member = $this->member_repository->getByEmail($email);
+        if (!is_null($member)) return $member;
+
+        // check if we have an external one
+        try {
+            Log::debug
+            (
+                sprintf
+                (
+                    "RegistrationIngestionService::ingestSummit member does not exist for email %s, trying to get it externally"
+                    , $email
+                )
+            );
+
+            $user = $this->member_service->checkExternalUser($email);
+            if (is_null($user)) return null;
+
+            // we have a user on idp
+            $external_id = $user['id'];
+            Log::debug
+            (
+                sprintf
+                (
+                    "RegistrationIngestionService::ingestSummit got external user %s for email %s",
+                    $external_id, $email
+                )
+            );
+
+            try {
+                // possible race condition
+                return $this->member_service->registerExternalUser
+                (
+                    new ExternalUserDTO
+                    (
+                        $external_id,
+                        $user['email'],
+                        $user['first_name'],
+                        $user['last_name'],
+                        boolval($user['active']),
+                        boolval($user['email_verified'])
+                    )
+                );
+            } catch (UniqueConstraintViolationException $ex) {
+                // not one to log and go on from: see @throws
+                throw $ex;
+            } catch (\Exception $ex) {
+                // race condition lost, try to get it
+                Log::warning($ex);
+                return $this->member_repository->getByExternalIdExclusiveLock(intval($external_id));
+            }
+        } catch (UniqueConstraintViolationException $ex) {
+            throw $ex;
+        } catch (Exception $ex) {
+            Log::warning($ex);
+        }
+        return null;
+    }
+
+    /**
+     * Extra questions and badge features have no unique index: what stops two ingestions from
+     * creating the same one is the write lock on the row of their summit. It is taken only when one
+     * is missing, and the lookup runs again for what another ingestion created in the meantime.
+     *
+     * @param Summit $summit
+     * @param callable $lookup
+     * @return mixed|null what the lookup finds once the summit row is locked
+     */
+    private function lockSummitAndLookUpAgain(Summit $summit, callable $lookup)
+    {
+        $this->summit_repository->lockExclusive($summit);
+        return $lookup();
     }
 }

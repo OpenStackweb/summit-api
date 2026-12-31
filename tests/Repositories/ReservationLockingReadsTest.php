@@ -13,8 +13,6 @@
  **/
 
 use App\Models\Foundation\Summit\Factories\SummitOrderFactory;
-use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use models\summit\Summit;
@@ -23,13 +21,15 @@ use models\summit\SummitAttendeeTicket;
 use models\summit\SummitOrder;
 use models\summit\SummitRegistrationPromoCode;
 use models\summit\SummitTicketType;
+use Tests\AnotherDatabaseSession;
 use Tests\InsertSummitTestData;
 use Tests\ProtectedApiTestCase;
 
 /**
  * The locking reads of an order reservation (its ticket types and its promo codes) and of the
  * external registration ingestion (the order and the ticket, by their external ids) must lock
- * their own rows only.
+ * their own rows only, and must still lock those: that lock is what stops two requests from
+ * selling the same ticket or redeeming the same promo code.
  * A locking read locks the rows of every table it joins: while these queries joined the summit
  * they asked for an exclusive lock on the summit row, which the insert of any other order holds
  * in shared mode through its foreign key, and simultaneous reservations deadlocked.
@@ -42,29 +42,24 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
 {
     use InsertSummitTestData;
 
+    use AnotherDatabaseSession;
+
     private const LockWaitTimeoutInSeconds = 2;
 
     private const ExternalOrderId = 'EXTERNAL-ORDER-1';
 
     private const ExternalAttendeeId = 'EXTERNAL-ATTENDEE-1';
 
-    /** a second database session, standing for another request */
-    private ?Connection $other_session = null;
-
     protected function setUp(): void
     {
         parent::setUp();
         self::insertSummitTestData();
+        $this->openAnotherDatabaseSession();
     }
 
     public function tearDown(): void
     {
-        if (!is_null($this->other_session)) {
-            if ($this->other_session->isTransactionActive()) {
-                $this->other_session->rollBack();
-            }
-            $this->other_session->close();
-        }
+        $this->closeAnotherDatabaseSession();
         self::clearSummitTestData();
         parent::tearDown();
     }
@@ -95,6 +90,17 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
         $this->assertCount(0, $ticket_types);
     }
 
+    public function testTicketTypeLockWaitsForTheTicketTypeRow(): void
+    {
+        $ticket_type_id = self::$default_ticket_type->getId();
+        $this->holdSharedLockOn('SummitTicketType', $ticket_type_id);
+
+        $this->assertLockingReadWaits(function () use ($ticket_type_id) {
+            return self::$em->getRepository(SummitTicketType::class)
+                ->getByIdsExclusiveLock(self::$summit, [$ticket_type_id]);
+        });
+    }
+
     public function testPromoCodeLockDoesNotWaitForASharedLockOnTheSummitRow(): void
     {
         $promo_code_id = self::$default_discount_code->getId();
@@ -122,6 +128,17 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
         $this->assertNull($promo_code);
     }
 
+    public function testPromoCodeLockWaitsForThePromoCodeRow(): void
+    {
+        $code = self::$default_discount_code->getCode();
+        $this->holdSharedLockOn('SummitRegistrationPromoCode', self::$default_discount_code->getId());
+
+        $this->assertLockingReadWaits(function () use ($code) {
+            return self::$em->getRepository(SummitRegistrationPromoCode::class)
+                ->getByValueExclusiveLock(self::$summit, $code);
+        });
+    }
+
     public function testExternalOrderLockDoesNotWaitForASharedLockOnTheSummitRow(): void
     {
         $order_id = $this->insertExternalOrder();
@@ -146,6 +163,16 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
         });
 
         $this->assertNull($order);
+    }
+
+    public function testExternalOrderLockWaitsForTheOrderRow(): void
+    {
+        $this->holdSharedLockOn('SummitOrder', $this->insertExternalOrder());
+
+        $this->assertLockingReadWaits(function () {
+            return self::$em->getRepository(SummitOrder::class)
+                ->getByExternalIdAndSummitLockExclusive(self::$summit, self::ExternalOrderId);
+        });
     }
 
     public function testExternalTicketLockDoesNotWaitForASharedLockOnTheSummitRow(): void
@@ -178,6 +205,19 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
         });
 
         $this->assertNull($ticket);
+    }
+
+    public function testExternalTicketLockWaitsForTheTicketRow(): void
+    {
+        $this->holdSharedLockOn('SummitAttendeeTicket', $this->insertExternalTicket());
+
+        $this->assertLockingReadWaits(function () {
+            return self::$em->getRepository(SummitAttendeeTicket::class)
+                ->getBySummitAndExternalOrderIdAndExternalAttendeeIdExclusiveLock
+                (
+                    self::$summit, self::ExternalOrderId, self::ExternalAttendeeId
+                );
+        });
     }
 
     public function testTwoOrdersOfOneSummitCannotShareAnExternalId(): void
@@ -275,9 +315,7 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
      */
     private function holdSharedLockOnTheSummitRow(): void
     {
-        $this->other_session = DriverManager::getConnection(self::$em->getConnection()->getParams());
-        $this->other_session->beginTransaction();
-        $this->other_session->executeQuery('SELECT ID FROM Summit WHERE ID = ? FOR SHARE', [self::$summit->getId()]);
+        $this->holdSharedLockOn('Summit', self::$summit->getId());
     }
 
     /**
@@ -289,14 +327,39 @@ final class ReservationLockingReadsTest extends ProtectedApiTestCase
      */
     private function runLockingRead(callable $locking_read)
     {
+        try {
+            return $this->runWithAShortLockWait($locking_read);
+        } catch (LockWaitTimeoutException $ex) {
+            $this->fail('the locking read waited for a row of another table: ' . $ex->getMessage());
+        }
+    }
+
+    /**
+     * Fails the test when the locking read does not wait for the row another session holds.
+     */
+    private function assertLockingReadWaits(callable $locking_read): void
+    {
+        try {
+            $this->runWithAShortLockWait($locking_read);
+        } catch (LockWaitTimeoutException $ex) {
+            $this->addToAssertionCount(1);
+            return;
+        }
+        $this->fail('the locking read did not lock its own row');
+    }
+
+    /**
+     * @param callable $locking_read
+     * @return mixed
+     */
+    private function runWithAShortLockWait(callable $locking_read)
+    {
         $conn = self::$em->getConnection();
         $former_timeout = intval($conn->fetchOne('SELECT @@SESSION.innodb_lock_wait_timeout'));
         $conn->executeStatement('SET SESSION innodb_lock_wait_timeout = ' . self::LockWaitTimeoutInSeconds);
         $conn->beginTransaction();
         try {
             return $locking_read();
-        } catch (LockWaitTimeoutException $ex) {
-            $this->fail('the locking read waited for a row of another table: ' . $ex->getMessage());
         } finally {
             $conn->rollBack();
             $conn->executeStatement('SET SESSION innodb_lock_wait_timeout = ' . $former_timeout);

@@ -83,6 +83,14 @@ abstract class DoctrineRepository extends EntityRepository implements IBaseRepos
     }
 
     /**
+     * @inheritDoc
+     */
+    public function lockExclusive($entity): void
+    {
+        $this->getEntityManager()->lock($entity, \Doctrine\DBAL\LockMode::PESSIMISTIC_WRITE);
+    }
+
+    /**
      * @param $entity
      * @param bool $sync
      * @return mixed|void

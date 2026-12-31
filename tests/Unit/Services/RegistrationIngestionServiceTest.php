@@ -12,27 +12,39 @@
  * limitations under the License.
  **/
 
+use App\Jobs\Emails\Registration\ExternalIngestion\SuccessfulIIngestionEmail;
+use App\Jobs\Emails\Registration\ExternalIngestion\UnsuccessfulIIngestionEmail;
+use App\Jobs\IngestSummitExternalRegistrationData;
 use App\Services\Apis\ExternalRegistrationFeeds\IExternalRegistrationFeed;
 use App\Services\Apis\ExternalRegistrationFeeds\IExternalRegistrationFeedFactory;
 use App\Services\Apis\ExternalRegistrationFeeds\IExternalRegistrationFeedResponse;
 use App\Services\Model\IMemberService;
 use App\Services\Model\IRegistrationIngestionService;
-use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\DriverManager;
+use App\Models\Foundation\ExtraQuestions\ExtraQuestionTypeConstants;
+use App\Models\Foundation\Summit\EmailFlows\SummitEmailEventFlowType;
+use App\Models\Foundation\Summit\EmailFlows\SummitEmailFlowType;
+use Database\Seeders\SummitEmailFlowTypeSeeder;
 use Illuminate\Support\Facades\App;
+use Illuminate\Support\Facades\Bus;
 use Mockery;
+use models\main\Member;
 use models\summit\SummitAttendee;
+use models\summit\SummitBadgeFeatureType;
+use models\summit\SummitOrderExtraQuestionTypeConstants;
+use Tests\AnotherDatabaseSession;
 use Tests\InsertSummitTestData;
 use Tests\ProtectedApiTestCase;
 
 /**
  * The external registration feed ingestion next to other requests (an order reservation that holds
- * the summit row in shared mode, another ingestion that creates the same external order first) and
- * when the ingestion of one attendee fails.
+ * the summit row in shared mode, another ingestion that creates the same external order, buyer,
+ * attendee member, extra question or badge feature first) and when the ingestion of one attendee fails.
  */
 final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
 {
     use InsertSummitTestData;
+
+    use AnotherDatabaseSession;
 
     private const LockWaitTimeoutInSeconds = 2;
 
@@ -46,18 +58,30 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
 
     private const OrderOwnerEmail = 'external.buyer@example.com';
 
-    /** a second database session, standing for another request */
-    private ?Connection $other_session = null;
+    private const AttendeeEmail = 'external-attendee-1@example.com';
+
+    private const IdpUserId = 880001;
+
+    private const NewQuestionExternalId = 'NEW-QUESTION';
+
+    private const NewBadgeFeature = 'NEW-FEATURE';
+
+    private const ReportEmail = 'registration.ops@example.com';
 
     /** runs once, when the ingestion asks the IDP for the owner of the order: after it looked the order up and before it writes */
     private $after_the_order_lookup = null;
+
+    /** the users the IDP knows, by e-mail */
+    private array $idp_users = [];
 
     protected function setUp(): void
     {
         parent::setUp();
         self::insertSummitTestData();
-        $this->other_session = DriverManager::getConnection(self::$em->getConnection()->getParams());
+        $this->openAnotherDatabaseSession();
 
+        // the IDP is not called: it knows the users of $idp_users only. They are registered by the real service
+        $real_member_service = App::make(IMemberService::class);
         $member_service = Mockery::mock(IMemberService::class);
         $member_service->shouldReceive('checkExternalUser')->andReturnUsing(function ($email) {
             if ($email === self::OrderOwnerEmail && !is_null($this->after_the_order_lookup)) {
@@ -65,7 +89,10 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
                 $this->after_the_order_lookup = null;
                 $hook();
             }
-            return null;
+            return $this->idp_users[$email] ?? null;
+        });
+        $member_service->shouldReceive('registerExternalUser')->andReturnUsing(function ($user) use ($real_member_service) {
+            return $real_member_service->registerExternalUser($user);
         });
         $this->app->singleton(IMemberService::class, function () use ($member_service) {
             return $member_service;
@@ -77,8 +104,10 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         if ($this->other_session->isTransactionActive()) {
             $this->other_session->rollBack();
         }
-        $this->other_session->close();
         self::clearSummitTestData();
+        // the member another ingestion committed is not removed with the summit
+        $this->other_session->delete('Member', ['ExternalUserId' => self::IdpUserId]);
+        $this->closeAnotherDatabaseSession();
         Mockery::close();
         parent::tearDown();
     }
@@ -86,8 +115,7 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
     public function testIngestionDoesNotWaitForASharedLockOnTheSummitRow(): void
     {
         // the lock the insert of an order holds on the summit through its foreign key
-        $this->other_session->beginTransaction();
-        $this->other_session->executeQuery('SELECT ID FROM Summit WHERE ID = ? FOR SHARE', [self::$summit->getId()]);
+        $this->holdSharedLockOn('Summit', self::$summit->getId());
         self::$em->getConnection()->executeStatement('SET SESSION innodb_lock_wait_timeout = ' . self::LockWaitTimeoutInSeconds);
 
         $attendee = $this->ingest($this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId), $this->feed());
@@ -119,6 +147,98 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         $this->assertEquals($winner_order_number, $attendee->getFirstTicket()->getOrder()->getNumber());
     }
 
+    public function testIngestionThatLosesTheRaceToRegisterTheBuyerUsesTheMemberOfTheWinner(): void
+    {
+        $winner_member_id = $this->anotherIngestionRegistersFirst(self::OrderOwnerEmail);
+
+        $attendee = $this->ingest($this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId), $this->feed());
+
+        $this->assertInstanceOf(SummitAttendee::class, $attendee);
+        $this->assertEquals(1, $this->countRows('Member', 'ExternalUserId = ?', [self::IdpUserId]));
+        $this->assertEquals(1, $this->countOrders(self::ExternalOrderId));
+        $this->assertEquals($winner_member_id(), $this->other_session->fetchOne(
+            'SELECT OwnerID FROM SummitOrder WHERE SummitID = ? AND ExternalId = ?',
+            [self::$summit->getId(), self::ExternalOrderId]
+        ));
+    }
+
+    public function testIngestionThatLosesTheRaceToRegisterTheAttendeeUsesTheMemberOfTheWinner(): void
+    {
+        $winner_member_id = $this->anotherIngestionRegistersFirst(self::AttendeeEmail);
+
+        $attendee = $this->ingest($this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId), $this->feed());
+
+        $this->assertInstanceOf(SummitAttendee::class, $attendee);
+        $this->assertEquals(1, $this->countRows('Member', 'ExternalUserId = ?', [self::IdpUserId]));
+        $this->assertEquals($winner_member_id(), $attendee->getMemberId());
+    }
+
+    public function testIngestionThatLosesTheRaceForANewExtraQuestionUsesTheQuestionOfTheWinner(): void
+    {
+        $winner_question_id = null;
+        $feed = $this->feed();
+        // the feed is asked right after the ingestion looked the question up and did not find it:
+        // another ingestion commits the same question at that point
+        $feed->shouldReceive('shouldCreateExtraQuestions')->andReturnUsing(function () use (&$winner_question_id) {
+            if (is_null($winner_question_id)) {
+                $this->other_session->insert('ExtraQuestionType', [
+                    'ClassName' => 'SummitOrderExtraQuestionType',
+                    'Created' => '2026-01-01 00:00:00',
+                    'LastEdited' => '2026-01-01 00:00:00',
+                    'Name' => self::NewQuestionExternalId,
+                    'Type' => ExtraQuestionTypeConstants::TextQuestionType,
+                    'Label' => self::NewQuestionExternalId,
+                ]);
+                $winner_question_id = intval($this->other_session->lastInsertId());
+                $this->other_session->insert('SummitOrderExtraQuestionType', [
+                    'ID' => $winner_question_id,
+                    '`Usage`' => SummitOrderExtraQuestionTypeConstants::TicketQuestionUsage,
+                    'Printable' => 1,
+                    'ExternalId' => self::NewQuestionExternalId,
+                    'SummitID' => self::$summit->getId(),
+                ]);
+            }
+            return true;
+        });
+        $external_attendee = $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId);
+        $external_attendee['answers'] = [['question_id' => self::NewQuestionExternalId, 'answer' => 'an answer']];
+        // as in a worker, the summit comes from the database: its questions are looked up there
+        // and not among the ones this test already holds in memory
+        self::$em->clear();
+
+        $attendee = $this->ingest($external_attendee, $feed);
+
+        $this->assertNotNull($winner_question_id, 'the other ingestion did not run');
+        $this->assertInstanceOf(SummitAttendee::class, $attendee);
+        $this->assertEquals(1, $this->countRows(
+            'SummitOrderExtraQuestionType', 'SummitID = ? AND ExternalId = ?', [self::$summit->getId(), self::NewQuestionExternalId]
+        ));
+        $this->assertEquals(1, $this->countRows(
+            'ExtraQuestionAnswer a INNER JOIN SummitOrderExtraQuestionAnswer s ON s.ID = a.ID',
+            's.SummitAttendeeID = ? AND a.QuestionID = ?',
+            [$attendee->getId(), $winner_question_id]
+        ));
+    }
+
+    public function testIngestionCreatesANewBadgeFeatureWhileItHoldsTheSummitRow(): void
+    {
+        // what stops another ingestion from creating the same badge feature at the same time
+        $summit_row_is_held = null;
+        $this->beforeStoringA(SummitBadgeFeatureType::class, function () use (&$summit_row_is_held) {
+            $summit_row_is_held = $this->isRowLocked('Summit', self::$summit->getId());
+        });
+        $external_attendee = $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId);
+        $external_attendee['profile']['badge_feature'] = self::NewBadgeFeature;
+
+        $attendee = $this->ingest($external_attendee, $this->feed());
+
+        $this->assertInstanceOf(SummitAttendee::class, $attendee);
+        $this->assertTrue($summit_row_is_held, 'the badge feature was created without the lock on the summit row');
+        $this->assertEquals(1, $this->countRows(
+            'SummitBadgeFeatureType', 'SummitID = ? AND Name = ?', [self::$summit->getId(), self::NewBadgeFeature]
+        ));
+    }
+
     public function testIngestionOfAnAttendeeThatFailsReturnsNull(): void
     {
         $attendee = $this->ingest
@@ -140,8 +260,9 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
             $this->externalAttendee(self::OtherExternalAttendeeId, self::OtherExternalOrderId),
         ]));
 
-        $this->ingestionServiceFor($feed)->ingestSummit(self::$summit);
+        $failed_attendees = $this->ingestionServiceFor($feed)->ingestSummit(self::$summit);
 
+        $this->assertSame(1, $failed_attendees);
         // the attendees after the one that failed are ingested ...
         $this->assertEquals(0, $this->countOrders(self::ExternalOrderId));
         $this->assertEquals(1, $this->countOrders(self::OtherExternalOrderId));
@@ -158,12 +279,46 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
             $this->externalAttendee(self::OtherExternalAttendeeId, self::OtherExternalOrderId),
         ]));
 
-        $this->ingestionServiceFor($feed)->ingestSummit(self::$summit);
+        $failed_attendees = $this->ingestionServiceFor($feed)->ingestSummit(self::$summit);
 
+        $this->assertSame(0, $failed_attendees);
         $this->assertEquals(1, $this->countOrders(self::ExternalOrderId));
         $this->assertEquals(1, $this->countOrders(self::OtherExternalOrderId));
         $this->assertNotNull($this->lastIngestDate());
         $this->assertNotSame($former_date, $this->lastIngestDate());
+    }
+
+    public function testIngestionJobReportsTheAttendeesThatCouldNotBeIngested(): void
+    {
+        Bus::fake([SuccessfulIIngestionEmail::class, UnsuccessfulIIngestionEmail::class]);
+        $this->registerTheIngestionEmailEvents();
+        $feed = $this->feedThatFailsOnAnAnswer();
+        $feed->shouldReceive('getAttendees')->andReturn($this->feedPage([
+            $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId, true),
+            $this->externalAttendee(self::OtherExternalAttendeeId, self::OtherExternalOrderId),
+        ]));
+        $this->ingestionServiceFor($feed);
+
+        App::call([new IngestSummitExternalRegistrationData(self::$summit->getId(), self::ReportEmail), 'handle']);
+
+        Bus::assertDispatched(UnsuccessfulIIngestionEmail::class, 1);
+        Bus::assertNotDispatched(SuccessfulIIngestionEmail::class);
+    }
+
+    public function testIngestionJobReportsASuccessfulIngestion(): void
+    {
+        Bus::fake([SuccessfulIIngestionEmail::class, UnsuccessfulIIngestionEmail::class]);
+        $this->registerTheIngestionEmailEvents();
+        $feed = $this->feed();
+        $feed->shouldReceive('getAttendees')->andReturn($this->feedPage([
+            $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId),
+        ]));
+        $this->ingestionServiceFor($feed);
+
+        App::call([new IngestSummitExternalRegistrationData(self::$summit->getId(), self::ReportEmail), 'handle']);
+
+        Bus::assertDispatched(SuccessfulIIngestionEmail::class, 1);
+        Bus::assertNotDispatched(UnsuccessfulIIngestionEmail::class);
     }
 
     /**
@@ -257,12 +412,71 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         return $external_attendee;
     }
 
+    /**
+     * The IDP knows the user of this e-mail and no member exists for it yet. Another ingestion commits that
+     * member after this one looked it up and did not find it, and before this one stores its own.
+     *
+     * @return callable gives the id of the member the other ingestion stored
+     */
+    private function anotherIngestionRegistersFirst(string $email): callable
+    {
+        $this->idp_users[$email] = [
+            'id' => self::IdpUserId,
+            'email' => $email,
+            'first_name' => 'External',
+            'last_name' => 'User',
+            'active' => true,
+            'email_verified' => true,
+        ];
+
+        $winner_member_id = null;
+        $this->beforeStoringA(Member::class, function () use ($email, &$winner_member_id) {
+            $this->other_session->insert('Member', [
+                'ClassName' => 'Member',
+                'Email' => $email,
+                'ExternalUserId' => self::IdpUserId,
+                'FirstName' => 'External',
+                'Surname' => 'User',
+            ]);
+            $winner_member_id = intval($this->other_session->lastInsertId());
+        });
+
+        return function () use (&$winner_member_id) {
+            $this->assertNotNull($winner_member_id, 'the other ingestion did not run');
+            return $winner_member_id;
+        };
+    }
+
+    /**
+     * The result mails of the ingestion job cannot be built without their e-mail event types. A deployed
+     * database gets them from a migration; the seed of this suite does not create them.
+     */
+    private function registerTheIngestionEmailEvents(): void
+    {
+        $event_types = self::$em->getRepository(SummitEmailEventFlowType::class);
+        $flow = self::$em->getRepository(SummitEmailFlowType::class)->findOneBy(['name' => 'Registration']);
+        $this->assertNotNull($flow, 'the "Registration" e-mail flow must already be seeded');
+
+        foreach ([SuccessfulIIngestionEmail::class, UnsuccessfulIIngestionEmail::class] as $email) {
+            if (!is_null($event_types->findOneBy(['slug' => $email::EVENT_SLUG]))) continue;
+            SummitEmailFlowTypeSeeder::createEventsTypes([[
+                'name' => $email::EVENT_NAME,
+                'slug' => $email::EVENT_SLUG,
+                'default_email_template' => $email::DEFAULT_TEMPLATE,
+            ]], $flow);
+        }
+        self::$em->persist($flow);
+        self::$em->flush();
+    }
+
     private function countOrders(string $external_order_id): int
     {
-        return intval($this->other_session->fetchOne(
-            'SELECT COUNT(*) FROM SummitOrder WHERE SummitID = ? AND ExternalId = ?',
-            [self::$summit->getId(), $external_order_id]
-        ));
+        return $this->countRows('SummitOrder', 'SummitID = ? AND ExternalId = ?', [self::$summit->getId(), $external_order_id]);
+    }
+
+    private function countRows(string $table, string $where, array $params): int
+    {
+        return intval($this->other_session->fetchOne(sprintf('SELECT COUNT(*) FROM %s WHERE %s', $table, $where), $params));
     }
 
     private function lastIngestDate(): ?string

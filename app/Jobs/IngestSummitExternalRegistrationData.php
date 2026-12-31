@@ -98,11 +98,19 @@ class IngestSummitExternalRegistrationData implements ShouldQueue
             }
 
             // and finally ingest all data
-            $service->ingestSummit($summit);
+            $failed_attendees = $service->ingestSummit($summit);
 
             if(!empty($this->email_to)) {
                 Log::debug(sprintf("IngestSummitExternalRegistrationData::handle - sending result email to %s", $this->email_to));
-                SuccessfulIIngestionEmail::dispatch($this->email_to, $summit);
+                if ($failed_attendees > 0)
+                    UnsuccessfulIIngestionEmail::dispatch
+                    (
+                        sprintf("%s attendee(s) could not be ingested.", $failed_attendees),
+                        $this->email_to,
+                        $summit
+                    );
+                else
+                    SuccessfulIIngestionEmail::dispatch($this->email_to, $summit);
             }
 
         }

@@ -1630,6 +1630,11 @@ final class AutoAssignPrePaidTicketTask extends AbstractTask
         return $this->tx_service->transaction(function () {
             if (is_null($this->owner)) throw new ValidationException("Ticket owner can't be null.");
 
+            // one pick up at a time per member: two at once, each with its own promo code, would both
+            // look for the attendee of this member, find none and create it twice
+            $this->owner = $this->member_repository->getByIdExclusiveLock($this->owner->getId());
+            if (is_null($this->owner)) throw new ValidationException("Ticket owner can't be null.");
+
             $tickets = $this->payload['tickets'];
             $ticket_dto = $tickets[0];
 

@@ -107,9 +107,9 @@ final class SummitEventFactory
         if (isset($payload['occupancy']))
             $event->setOccupancy($payload['occupancy']);
 
-        $event->setAllowFeedBack(isset($payload['allow_feedback']) ?
-            filter_var($payload['allow_feedback'], FILTER_VALIDATE_BOOLEAN) :
-            false);
+        if (isset($payload['allow_feedback'])) {
+            $event->setAllowFeedBack(filter_var($payload['allow_feedback'], FILTER_VALIDATE_BOOLEAN));
+        }
 
         if(isset($payload['show_sponsors'])) {
             $event->setShowSponsors(filter_var($payload['show_sponsors'], FILTER_VALIDATE_BOOLEAN));

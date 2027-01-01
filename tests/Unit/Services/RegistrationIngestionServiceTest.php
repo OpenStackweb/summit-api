@@ -20,6 +20,7 @@ use App\Services\Apis\ExternalRegistrationFeeds\IExternalRegistrationFeedFactory
 use App\Services\Apis\ExternalRegistrationFeeds\IExternalRegistrationFeedResponse;
 use App\Services\Model\IMemberService;
 use App\Services\Model\IRegistrationIngestionService;
+use App\Services\Utils\ILockManagerService;
 use App\Models\Foundation\ExtraQuestions\ExtraQuestionTypeConstants;
 use App\Models\Foundation\Summit\EmailFlows\SummitEmailEventFlowType;
 use App\Models\Foundation\Summit\EmailFlows\SummitEmailFlowType;
@@ -29,6 +30,7 @@ use Database\Seeders\SummitEmailFlowTypeSeeder;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Bus;
 use Mockery;
+use models\exceptions\ValidationException;
 use models\main\Member;
 use models\summit\SummitAttendee;
 use models\summit\SummitBadgeFeatureType;
@@ -383,6 +385,76 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
 
         $this->assertContains(self::$summit->getId(), $asked_summits);
         $this->assertContains(self::$summit2->getId(), $asked_summits);
+    }
+
+    public function testSummitIngestionDoesNotStartWhileAnotherOneOfTheSameSummitRuns(): void
+    {
+        $feed = $this->feed();
+        $feed->shouldNotReceive('getAttendees');
+        $service = $this->ingestionServiceFor($feed);
+        $end_the_other_ingestion = $this->anotherIngestionOfTheSummitRuns();
+
+        try {
+            $service->ingestSummit(self::$summit);
+            $this->fail('the ingestion started');
+        } catch (ValidationException $ex) {
+            $this->assertStringContainsString('already running', $ex->getMessage());
+        } finally {
+            $end_the_other_ingestion();
+        }
+    }
+
+    public function testIngestionJobReportsAnIngestionOfTheSameSummitThatIsAlreadyRunning(): void
+    {
+        $feed = $this->feed();
+        $feed->shouldReceive('getAttendees')->andReturn($this->feedPage([
+            $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId),
+        ]));
+        $end_the_other_ingestion = $this->anotherIngestionOfTheSummitRuns();
+
+        try {
+            $this->assertTheJobReportsAFailureFor($feed);
+            $this->assertEquals(0, $this->countOrders(self::ExternalOrderId));
+        } finally {
+            $end_the_other_ingestion();
+        }
+    }
+
+    public function testSummitIngestionLetsTheNextOneRunAfterItsFeedFails(): void
+    {
+        $asks = 0;
+        $feed = $this->feed();
+        $feed->shouldReceive('getAttendees')->andReturnUsing(function () use (&$asks) {
+            if (++$asks == 1) throw new \RuntimeException(self::FeedFailure);
+            return $this->feedPage([$this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId)]);
+        });
+        $service = $this->ingestionServiceFor($feed);
+
+        try {
+            $service->ingestSummit(self::$summit);
+            $this->fail('the feed did not fail');
+        } catch (\RuntimeException $ex) {
+            $this->assertEquals(self::FeedFailure, $ex->getMessage());
+        }
+
+        $this->assertSame(0, $service->ingestSummit(self::$summit));
+        $this->assertEquals(1, $this->countOrders(self::ExternalOrderId));
+    }
+
+    /**
+     * Another worker is ingesting this summit.
+     *
+     * @return callable ends that ingestion
+     */
+    private function anotherIngestionOfTheSummitRuns(): callable
+    {
+        $lock_service = App::make(ILockManagerService::class);
+        $lock_name = sprintf(IRegistrationIngestionService::SummitIngestionLock, self::$summit->getId());
+        $lock_token = $lock_service->acquireLock($lock_name, 60);
+
+        return function () use ($lock_service, $lock_name, $lock_token) {
+            $lock_service->releaseLock($lock_name, $lock_token);
+        };
     }
 
     /**

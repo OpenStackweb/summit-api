@@ -27,6 +27,8 @@ use App\Services\Model\dto\ExternalUserDTO;
 use App\Services\Model\ICompanyService;
 use App\Services\Model\IMemberService;
 use App\Services\Model\IRegistrationIngestionService;
+use App\Services\Utils\Exceptions\UnacquiredLockException;
+use App\Services\Utils\ILockManagerService;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Exception;
 use Illuminate\Support\Facades\Log;
@@ -97,6 +99,11 @@ final class RegistrationIngestionService
     private $company_service;
 
     /**
+     * @var ILockManagerService
+     */
+    private $lock_service;
+
+    /**
      * @var ICompanyRepository
      */
     private $company_repository;
@@ -111,6 +118,7 @@ final class RegistrationIngestionService
      * @param ISummitAttendeeRepository $attendee_repository
      * @param ICompanyRepository $company_repository
      * @param ICompanyService $company_service
+     * @param ILockManagerService $lock_service
      * @param ITransactionService $tx_service
      */
     public function __construct
@@ -124,10 +132,12 @@ final class RegistrationIngestionService
         ISummitAttendeeRepository        $attendee_repository,
         ICompanyRepository               $company_repository,
         ICompanyService                  $company_service,
+        ILockManagerService              $lock_service,
         ITransactionService              $tx_service
     )
     {
         parent::__construct($tx_service);
+        $this->lock_service = $lock_service;
         $this->member_service = $member_service;
         $this->summit_repository = $summit_repository;
         $this->feed_factory = $feed_factory;
@@ -573,10 +583,20 @@ final class RegistrationIngestionService
     /**
      * @param Summit $summit
      * @return int the number of attendees that could not be ingested
+     * @throws ValidationException another ingestion of the summit is already running
      * @throws \Exception the run as a whole failed ( no feed, no default badge type, the feed did not answer )
      */
     public function ingestSummit(Summit $summit): int
     {
+        // one ingestion of a summit at a time: two of them would create the same orders, members,
+        // extra questions and badge features, and each attendee of the second would lose those races
+        $lock_name = sprintf(self::SummitIngestionLock, $summit->getId());
+        try {
+            $lock_token = $this->lock_service->acquireLock($lock_name);
+        } catch (UnacquiredLockException $ex) {
+            throw new ValidationException(sprintf("An ingestion of summit %s is already running.", $summit->getId()));
+        }
+
         try {
             $start = time();
             $summit_id = $summit->getId();
@@ -675,6 +695,8 @@ final class RegistrationIngestionService
             // the caller reports it: the job with the unsuccessful mail, ingestAllSummits in the log
             Log::warning(sprintf("error external feed for summit id %s", $summit->getId()));
             throw $ex;
+        } finally {
+            $this->lock_service->releaseLock($lock_name, $lock_token);
         }
     }
 

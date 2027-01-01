@@ -23,6 +23,7 @@ use App\Events\RSVP\RSVPUpdated;
 use App\Events\ScheduleEntityLifeCycleEvent;
 use App\Events\SummitAttendeeCheckInStateUpdated;
 use App\Events\TicketUpdated;
+use App\Http\Middleware\OAuth2BearerAccessTokenRequestValidator;
 use App\Jobs\CleanMemberCacheJob;
 use App\Jobs\Emails\BookableRooms\BookableRoomReservationCanceledEmail;
 use App\Jobs\Emails\BookableRooms\BookableRoomReservationCreatedEmail;
@@ -40,6 +41,7 @@ use App\Jobs\UpdateAttendeeInfo;
 use App\Jobs\UpdateIDPMemberInfo;
 use App\Jobs\Utils\JobDispatcher;
 use App\Listeners\QueryExecutedListener;
+use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Database\Events\MigrationsStarted;
 use Illuminate\Database\Events\QueryExecuted;
@@ -370,6 +372,24 @@ final class EventServiceProvider extends ServiceProvider
         Event::listen(MigrationsEnded::class, function (){
             if (config('databases.allow_disabled_pk')) {
                 DB::statement('SET SESSION sql_require_primary_key=1');
+            }
+        });
+
+        // Doctrine migrations do not fire the Laravel migration events. The exit code is ignored
+        // because a migration that fails half way may already have changed endpoints or scopes.
+        Event::listen(CommandFinished::class, function (CommandFinished $event) {
+            $migration_commands = [
+                'doctrine:migrations:migrate',
+                'doctrine:migrations:execute',
+                'doctrine:migrations:rollback',
+            ];
+            if (!in_array($event->command, $migration_commands, true)) return;
+            try {
+                OAuth2BearerAccessTokenRequestValidator::flushEndpointCache();
+            } catch (\Throwable $ex) {
+                // do not fail the migration run, but make it visible
+                Log::error($ex);
+                $event->output->writeln('<error>api endpoint cache not flushed, run api-endpoints:flush-cache</error>');
             }
         });
     }

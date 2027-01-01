@@ -104,8 +104,11 @@ final class UserAuthEndpoint
         else {
             Log::debug(sprintf("UserAuthEndpoint::handle cache miss for key %s", $key));
             $endpoint = $this->endpoint_repository->getApiEndpointByUrlAndMethod($route, $method);
-            if (is_null($endpoint)) return $next($request);
-            if (!$endpoint instanceof ApiEndpoint) return $next($request);
+            // the required groups are unknown, so deny
+            if (!$endpoint instanceof ApiEndpoint) {
+                Log::warning(sprintf("UserAuthEndpoint::handle endpoint %s %s not found", $method, $route));
+                return Response::json(['error' => 'unauthorized member'], 403);
+            }
             $required_groups = [];
             foreach($endpoint->getAuthzGroups() as $authzGroup){
                 $required_groups[] = $authzGroup->getSlug();

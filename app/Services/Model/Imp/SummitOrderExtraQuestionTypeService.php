@@ -98,6 +98,29 @@ final class SummitOrderExtraQuestionTypeService
     }
 
     /**
+     * The summit has a unique index on the external id of its questions, and an empty one counts for it.
+     * @param Summit $summit
+     * @param array $payload
+     * @param int|null $question_id the question the payload updates
+     * @return array the payload, without its external id when it is empty
+     * @throws ValidationException
+     */
+    private function checkExternalId(Summit $summit, array $payload, ?int $question_id = null): array
+    {
+        $external_id = trim($payload['external_id'] ?? '');
+        if ($external_id === '') {
+            unset($payload['external_id']);
+            return $payload;
+        }
+
+        $former_question = $summit->getExtraQuestionTypeByExternalId($external_id);
+        if (!is_null($former_question) && $former_question->getId() != $question_id)
+            throw new ValidationException("Question External Id already exists for Summit.");
+
+        return $payload;
+    }
+
+    /**
      * @param Summit $summit
      * @param array $payload
      * @return SummitOrderExtraQuestionType
@@ -116,6 +139,8 @@ final class SummitOrderExtraQuestionTypeService
             $former_question = $summit->getOrderExtraQuestionByLabel($label);
             if (!is_null($former_question))
                 throw new ValidationException("Question Label already exists for Summit.");
+
+            $payload = $this->checkExternalId($summit, $payload);
 
             $question = SummitOrderExtraQuestionTypeFactory::build($payload);
 
@@ -160,6 +185,8 @@ final class SummitOrderExtraQuestionTypeService
                 if (!is_null($former_question) && $former_question->getId() != $question_id)
                     throw new ValidationException("Question Label already exists for Summit.");
             }
+
+            $payload = $this->checkExternalId($summit, $payload, $question_id);
 
             if(isset($payload['allowed_ticket_types']))
                 $question = $this->associateTicketTypes($summit, $question, $payload['allowed_ticket_types']);

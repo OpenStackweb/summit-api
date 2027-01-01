@@ -48,6 +48,7 @@ use models\exceptions\EntityNotFoundException;
 use models\exceptions\ValidationException;
 use models\main\ICompanyRepository;
 use models\main\IMemberRepository;
+use models\main\Member;
 use models\main\ITagRepository;
 use App\Models\Foundation\Summit\PromoCodes\PromoCodesConstants;
 use models\summit\SpeakersRegistrationDiscountCode;
@@ -83,6 +84,8 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
 
     use InsertMemberTestData;
 
+    use AnotherDatabaseSession;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -93,6 +96,7 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
 
     protected function tearDown(): void
     {
+        $this->closeAnotherDatabaseSession();
         self::clearSummitTestData();
         self::clearMemberTestData();
         parent::tearDown();
@@ -405,6 +409,51 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
 
     public function testAutoAssignPrePaidTicketUsesTicketLevelAttendeeData() {
 
+        $owner = self::$defaultMember;
+        $payload = $this->prePaidTicketPickUpPayload($owner);
+        // Attendee is a different person than the order owner -
+        // this is the scenario AutoAssignPrePaidTicketTask exists for.
+        $payload['tickets'][0]['attendee_company'] = "Attendee Co";
+        $payload['tickets'][0]['attendee_first_name'] = "Jane";
+        $payload['tickets'][0]['attendee_last_name'] = "Doe";
+
+        $service = App::make(ISummitOrderService::class);
+
+        $result_order = $service->reserve($owner, self::$summit, $payload);
+        $attendee     = $result_order->getTickets()->first()->getOwner();
+
+        $this->assertEquals("Attendee Co", $attendee->getCompanyName());
+        $this->assertEquals("Jane", $attendee->getFirstName());
+        $this->assertEquals("Doe", $attendee->getSurname());
+    }
+
+    /**
+     * A member without an attendee on the summit can pick up two prepaid tickets at once, each with
+     * its own promo code. Both requests look for the attendee and would both create it: the lock on
+     * the row of the member makes the second one wait and find the attendee of the first.
+     */
+    public function testAutoAssignPrePaidTicketCreatesTheAttendeeWhileItHoldsTheOwnerRow() {
+
+        $owner = self::$member2;
+        $payload = $this->prePaidTicketPickUpPayload($owner);
+        $this->openAnotherDatabaseSession();
+        $owner_row_is_held = null;
+        $this->beforeStoringA(SummitAttendee::class, function () use ($owner, &$owner_row_is_held) {
+            $owner_row_is_held = $this->isRowLocked('Member', $owner->getId());
+        });
+
+        $order = App::make(ISummitOrderService::class)->reserve($owner, self::$summit, $payload);
+
+        $this->assertNotNull($order);
+        $this->assertTrue($owner_row_is_held, 'the attendee was created without the lock on the row of its member');
+    }
+
+    /**
+     * An unassigned, paid, offline ticket the given member can pick up with the default prepaid
+     * promo code, and the payload of that reservation.
+     */
+    private function prePaidTicketPickUpPayload(Member $owner): array
+    {
         // Fixture registration window starts tomorrow (see InsertSummitTestData);
         // open it now so this test isn't blocked by an unrelated precondition.
         self::$summit->setRegistrationBeginDate(new \DateTime('-1 day'));
@@ -415,8 +464,6 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
         // Build a dedicated unassigned, paid, offline ticket so this test does not
         // depend on the base fixture's order #0 (already-assigned attendee / online
         // payment method, neither of which qualifies for prepaid pickup).
-        $owner = self::$defaultMember;
-
         $order = new SummitOrder();
         $order->setSummit(self::$summit);
         $order->setOwner($owner);
@@ -442,32 +489,18 @@ final class SummitOrderServiceTest extends BrowserKitTestCase
         self::$em->persist($order);
         self::$em->flush();
 
-        $service = App::make(ISummitOrderService::class);
-
-        $payload = [
+        return [
             "owner_email"      => $owner->getEmail(),
             "owner_first_name" => $owner->getFirstName(),
             "owner_last_name"  => $owner->getLastName(),
             "owner_company"    => $owner->getCompany(),
             "tickets" => [
                 [
-                    "type_id"             => self::$default_ticket_type->getId(),
-                    "promo_code"          => self::$default_prepaid_discount_code->getCode(),
-                    // Attendee is a different person than the order owner -
-                    // this is the scenario AutoAssignPrePaidTicketTask exists for.
-                    "attendee_company"    => "Attendee Co",
-                    "attendee_first_name" => "Jane",
-                    "attendee_last_name"  => "Doe",
+                    "type_id"    => self::$default_ticket_type->getId(),
+                    "promo_code" => self::$default_prepaid_discount_code->getCode(),
                 ],
             ]
         ];
-
-        $result_order = $service->reserve($owner, self::$summit, $payload);
-        $attendee     = $result_order->getTickets()->first()->getOwner();
-
-        $this->assertEquals("Attendee Co", $attendee->getCompanyName());
-        $this->assertEquals("Jane", $attendee->getFirstName());
-        $this->assertEquals("Doe", $attendee->getSurname());
     }
 
     /**

@@ -13,6 +13,7 @@
  **/
 
 use App\Services\Apis\ExternalRegistrationFeeds\IExternalRegistrationFeed;
+use models\exceptions\ValidationException;
 use models\summit\Summit;
 use models\summit\SummitAttendee;
 
@@ -22,14 +23,21 @@ use models\summit\SummitAttendee;
  */
 interface IRegistrationIngestionService
 {
+    /**
+     * name of the lock the ingestion of a summit holds while it runs ( sprintf with the summit id )
+     */
+    const SummitIngestionLock = 'summit.%s.registration_ingestion.lock';
 
     public function ingestAllSummits():void;
 
     /**
+     * One ingestion of a summit runs at a time.
      * @param Summit $summit
-     * @return void
+     * @return int the number of attendees that could not be ingested
+     * @throws ValidationException another ingestion of the summit is already running
+     * @throws \Exception the run as a whole failed ( no feed, no default badge type, the feed did not answer )
      */
-    public function ingestSummit(Summit $summit):void;
+    public function ingestSummit(Summit $summit): int;
 
     /**
      * @param int $summit_id

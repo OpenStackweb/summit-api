@@ -127,6 +127,11 @@ final class TicketFinderByExternalFeedStrategy
                 );
             }
 
+            if (is_null($attendee)) {
+                Log::warning(sprintf("TicketFinderByExternalFeedStrategy::find attendee %s could not be ingested from external feed", $externalAttendeeId));
+                return null;
+            }
+
             return $attendee->getFirstTicket();
         }
 
@@ -181,6 +186,12 @@ final class TicketFinderByExternalFeedStrategy
                     $this->feed
                 );
             }
+
+            if (is_null($attendee)) {
+                Log::warning(sprintf("TicketFinderByExternalFeedStrategy::find attendee %s could not be ingested from external feed", $externalAttendeeEmail));
+                return null;
+            }
+
             return $attendee->getFirstTicket();
         }
         Log::debug(sprintf("TicketFinderByExternalFeedStrategy::find ticket_criteria %s is not a valid QRCode or email", $this->ticket_criteria));

@@ -135,6 +135,124 @@ final class OAuth2SummitOrderExtraQuestionTypeApiTest extends ProtectedApiTestCa
         return $question;
     }
 
+    /**
+     * Sends the question as a request of its own would: with nothing loaded in the entity manager.
+     * @param string $method
+     * @param string $action
+     * @param array $params
+     * @param array $data
+     * @return \stdClass|null
+     */
+    private function sendQuestion(string $method, string $action, array $params, array $data): ?\stdClass
+    {
+        self::$em->clear();
+
+        $name = str_random(16).'_question';
+
+        $response = $this->action(
+            $method,
+            "OAuth2SummitOrderExtraQuestionTypeApiController@".$action,
+            $params,
+            [],
+            [],
+            [],
+            [
+                "HTTP_Authorization" => " Bearer " . $this->access_token,
+                "CONTENT_TYPE"        => "application/json"
+            ],
+            json_encode(array_merge([
+                'name' => $name,
+                'type' => SummitOrderExtraQuestionTypeConstants::ComboBoxQuestionType,
+                'label' => $name,
+                'usage' => SummitOrderExtraQuestionTypeConstants::BothQuestionUsage,
+                'mandatory' => true,
+                'printable' => true,
+            ], $data))
+        );
+
+        return json_decode($response->getContent());
+    }
+
+    private function addQuestion(array $data): ?\stdClass
+    {
+        return $this->sendQuestion("POST", "add", ['id' => self::$summit->getId()], $data);
+    }
+
+    private function updateQuestion(int $question_id, array $data): ?\stdClass
+    {
+        return $this->sendQuestion("PUT", "update", ['id' => self::$summit->getId(), 'question_id' => $question_id], $data);
+    }
+
+    /**
+     * @param int $question_id
+     * @return string|null the external id as the database has it
+     */
+    private function getStoredExternalId(int $question_id): ?string
+    {
+        return self::$em->getConnection()->fetchOne(
+            'SELECT ExternalId FROM SummitOrderExtraQuestionType WHERE ID = ?', [$question_id]
+        );
+    }
+
+    public function testAddExtraOrderQuestionWithTheExternalIdOfAnotherQuestion(){
+
+        $external_id = 'ext_'.strtolower(str_random(12));
+
+        $this->addQuestion(['external_id' => $external_id]);
+        $this->assertResponseStatus(201);
+
+        // the unique index of the summit compares without case
+        foreach ([$external_id, strtoupper($external_id)] as $taken_external_id) {
+            $this->addQuestion(['external_id' => $taken_external_id]);
+            $this->assertResponseStatus(412);
+        }
+
+        $this->assertEquals(1, self::$em->getConnection()->fetchOne(
+            'SELECT COUNT(*) FROM SummitOrderExtraQuestionType WHERE SummitID = ? AND ExternalId = ?',
+            [self::$summit->getId(), $external_id]
+        ));
+    }
+
+    public function testAddExtraOrderQuestionsWithAnEmptyExternalId(){
+
+        foreach (['', '  '] as $empty_external_id) {
+            $question = $this->addQuestion(['external_id' => $empty_external_id]);
+            $this->assertResponseStatus(201);
+            $this->assertNull($this->getStoredExternalId($question->id));
+        }
+    }
+
+    public function testAddExtraOrderQuestionWithAnExternalIdLongerThanItsIndex(){
+
+        $this->addQuestion(['external_id' => str_repeat('x', 256)]);
+        $this->assertResponseStatus(412);
+    }
+
+    public function testUpdateExtraOrderQuestionWithTheExternalIdOfAnotherQuestion(){
+
+        $external_id = 'ext_'.strtolower(str_random(12));
+        $other_external_id = 'ext_'.strtolower(str_random(12));
+
+        $question = $this->addQuestion(['external_id' => $external_id]);
+        $this->assertResponseStatus(201);
+        $other_question = $this->addQuestion(['external_id' => $other_external_id]);
+        $this->assertResponseStatus(201);
+
+        $this->updateQuestion($other_question->id, ['external_id' => $external_id]);
+        $this->assertResponseStatus(412);
+        $this->assertEquals($other_external_id, $this->getStoredExternalId($other_question->id));
+
+        // its own external id is not taken
+        $this->updateQuestion($question->id, ['external_id' => $external_id]);
+        $this->assertResponseStatus(201);
+        $this->assertEquals($external_id, $this->getStoredExternalId($question->id));
+
+        // an empty one leaves the question as it is
+        $this->updateQuestion($question->id, ['external_id' => '']);
+        $this->assertResponseStatus(201);
+        $this->assertEquals($external_id, $this->getStoredExternalId($question->id));
+    }
+
     public function testAddQuestionValue(){
         $params = [
             'id' => self::$summit->getId()

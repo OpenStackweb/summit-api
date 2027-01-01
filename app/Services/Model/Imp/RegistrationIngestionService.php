@@ -27,12 +27,16 @@ use App\Services\Model\dto\ExternalUserDTO;
 use App\Services\Model\ICompanyService;
 use App\Services\Model\IMemberService;
 use App\Services\Model\IRegistrationIngestionService;
+use App\Services\Utils\Exceptions\UnacquiredLockException;
+use App\Services\Utils\ILockManagerService;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use libs\utils\ITransactionService;
 use models\exceptions\ValidationException;
 use models\main\ICompanyRepository;
 use models\main\IMemberRepository;
+use models\main\Member;
 use models\summit\factories\SummitAttendeeFactory;
 use models\summit\ISummitAttendeeRepository;
 use models\summit\ISummitAttendeeTicketRepository;
@@ -95,6 +99,11 @@ final class RegistrationIngestionService
     private $company_service;
 
     /**
+     * @var ILockManagerService
+     */
+    private $lock_service;
+
+    /**
      * @var ICompanyRepository
      */
     private $company_repository;
@@ -109,6 +118,7 @@ final class RegistrationIngestionService
      * @param ISummitAttendeeRepository $attendee_repository
      * @param ICompanyRepository $company_repository
      * @param ICompanyService $company_service
+     * @param ILockManagerService $lock_service
      * @param ITransactionService $tx_service
      */
     public function __construct
@@ -122,10 +132,12 @@ final class RegistrationIngestionService
         ISummitAttendeeRepository        $attendee_repository,
         ICompanyRepository               $company_repository,
         ICompanyService                  $company_service,
+        ILockManagerService              $lock_service,
         ITransactionService              $tx_service
     )
     {
         parent::__construct($tx_service);
+        $this->lock_service = $lock_service;
         $this->member_service = $member_service;
         $this->summit_repository = $summit_repository;
         $this->feed_factory = $feed_factory;
@@ -156,7 +168,7 @@ final class RegistrationIngestionService
         );
 
         try {
-            return $this->tx_service->transaction(function () use ($summit_id, $external_attendee, $feed) {
+            return $this->tx_service->transaction($ingest = function () use ($summit_id, $external_attendee, $feed) {
 
                 $summit = $this->summit_repository->getById($summit_id);
                 if (!$summit instanceof Summit) return null;
@@ -195,58 +207,7 @@ final class RegistrationIngestionService
                 $first_name = trim($external_attendee_profile['first_name']);
                 $last_name = trim($external_attendee_profile['last_name']);
                 $company = isset($external_attendee_profile['company']) ? trim($external_attendee_profile['company']) : '';
-                $attendee_owner = $this->member_repository->getByEmail($attendee_email);
-
-                if (is_null($attendee_owner)) {
-                    // check if we have an external one
-                    try {
-                        Log::debug
-                        (
-                            sprintf
-                            (
-                                "RegistrationIngestionService::ingestSummit attendee owner does not exist for email %s, trying to get it externally"
-                                , $attendee_email
-                            )
-                        );
-
-                        $user = $this->member_service->checkExternalUser($attendee_email);
-
-                        if (!is_null($user)) {
-                            // we have a user on idp
-                            $external_id = $user['id'];
-                            Log::debug
-                            (
-                                sprintf
-                                (
-                                    "RegistrationIngestionService::ingestSummit got external user %s for email %s",
-                                    $external_id, $attendee_email
-                                )
-                            );
-
-                            try {
-                                // possible race condition
-                                $attendee_owner = $this->member_service->registerExternalUser
-                                (
-                                    new ExternalUserDTO
-                                    (
-                                        $external_id,
-                                        $user['email'],
-                                        $user['first_name'],
-                                        $user['last_name'],
-                                        boolval($user['active']),
-                                        boolval($user['email_verified'])
-                                    )
-                                );
-                            } catch (\Exception $ex) {
-                                // race condition lost, try to get it
-                                Log::warning($ex);
-                                $attendee_owner = $this->member_repository->getByExternalIdExclusiveLock(intval($external_id));
-                            }
-                        }
-                    } catch (Exception $ex) {
-                        Log::warning($ex);
-                    }
-                }
+                $attendee_owner = $this->getMemberByEmailOrRegisterItFromTheIDP($attendee_email);
 
                 Log::debug
                 (
@@ -332,58 +293,7 @@ final class RegistrationIngestionService
 
                     $order->generateNumber();
 
-                    $owner = $this->member_repository->getByEmail($owner_order_email);
-
-                    if (is_null($owner)) {
-                        // check if we have an external one
-                        try {
-                            Log::debug
-                            (
-                                sprintf
-                                (
-                                    "RegistrationIngestionService::ingestSummit order owner does not exist for email %s, trying to get it externally"
-                                    , $owner_order_email
-                                )
-                            );
-
-                            $user = $this->member_service->checkExternalUser($owner_order_email);
-
-                            if (!is_null($user)) {
-                                // we have a user on idp
-                                $external_id = $user['id'];
-                                Log::debug
-                                (
-                                    sprintf
-                                    (
-                                        "RegistrationIngestionService::ingestSummit got external user %s for email %s",
-                                        $external_id, $owner_order_email
-                                    )
-                                );
-
-                                try {
-                                    // possible race condition
-                                    $owner = $this->member_service->registerExternalUser
-                                    (
-                                        new ExternalUserDTO
-                                        (
-                                            $external_id,
-                                            $user['email'],
-                                            $user['first_name'],
-                                            $user['last_name'],
-                                            boolval($user['active']),
-                                            boolval($user['email_verified'])
-                                        )
-                                    );
-                                } catch (\Exception $ex) {
-                                    // race condition lost, try to get it
-                                    Log::warning($ex);
-                                    $owner = $this->member_repository->getByExternalIdExclusiveLock(intval($external_id));
-                                }
-                            }
-                        } catch (Exception $ex) {
-                            Log::warning($ex);
-                        }
-                    }
+                    $owner = $this->getMemberByEmailOrRegisterItFromTheIDP($owner_order_email);
 
                     if (!is_null($owner)) {
                         $owner->addSummitRegistrationOrder($order);
@@ -503,8 +413,8 @@ final class RegistrationIngestionService
 
                         if(!$feed->shouldCreateExtraQuestions())
                             continue;
-                        // else we should auto create the question as text
-
+                        // else we should auto create the question as text. If another ingestion creates
+                        // it first, the unique index refuses this one and the attendee is run again
                         Log::debug(sprintf("RegistrationIngestionService::ingestSummit creating question ( external id %s )", $external_question_id));
 
                         $question = SummitOrderExtraQuestionTypeFactory::build([
@@ -592,7 +502,8 @@ final class RegistrationIngestionService
                     );
                     $badge_feature = $summit->getFeatureTypeByName($badge_feature_name);
                     if(is_null($badge_feature)){
-                        // create it
+                        // create it. If another ingestion creates it first, the unique index refuses
+                        // this one and the attendee is run again
                         Log::debug
                         (
                             sprintf
@@ -627,8 +538,28 @@ final class RegistrationIngestionService
 
                 return $attendee;
             });
+        } catch (UniqueConstraintViolationException $ex) {
+            // another ingestion created the same external order, extra question or badge feature
+            // ( each has a unique index per summit ) or registered the same member first: run it
+            // once more, this time what the other ingestion created is found
+            Log::warning
+            (
+                sprintf
+                (
+                    "RegistrationIngestionService::ingestExternalAttendee external attendee %s lost a race (%s), running it again",
+                    $external_attendee['id'] ?? '',
+                    $ex->getMessage()
+                )
+            );
+            try {
+                return $this->tx_service->transaction($ingest);
+            } catch (Exception $ex) {
+                Log::warning($ex);
+                return null;
+            }
         } catch (Exception $ex) {
             Log::warning($ex);
+            return null;
         }
     }
 
@@ -640,16 +571,32 @@ final class RegistrationIngestionService
         });
 
         foreach ($summits as $summit) {
-            $this->ingestSummit($summit);
+            try {
+                $this->ingestSummit($summit);
+            } catch (Exception $ex) {
+                // the feed of one summit that fails does not stop the ingestion of the others
+                Log::warning($ex);
+            }
         }
     }
 
     /**
      * @param Summit $summit
-     * @throws \Exception
+     * @return int the number of attendees that could not be ingested
+     * @throws ValidationException another ingestion of the summit is already running
+     * @throws \Exception the run as a whole failed ( no feed, no default badge type, the feed did not answer )
      */
-    public function ingestSummit(Summit $summit): void
+    public function ingestSummit(Summit $summit): int
     {
+        // one ingestion of a summit at a time: two of them would create the same orders, members,
+        // extra questions and badge features, and each attendee of the second would lose those races
+        $lock_name = sprintf(self::SummitIngestionLock, $summit->getId());
+        try {
+            $lock_token = $this->lock_service->acquireLock($lock_name);
+        } catch (UnacquiredLockException $ex) {
+            throw new ValidationException(sprintf("An ingestion of summit %s is already running.", $summit->getId()));
+        }
+
         try {
             $start = time();
             $summit_id = $summit->getId();
@@ -665,6 +612,8 @@ final class RegistrationIngestionService
                 throw new ValidationException(sprintf("summit %s has not default badge type set", $summit_id));
 
             $shouldMarkProcess = false;
+            // attendees that could not be ingested ( each error is already logged )
+            $failed_attendees = 0;
             do {
                 Log::debug(sprintf("RegistrationIngestionService::ingestSummit getting external attendees page %s", $page));
                 $response = $feed->getAttendees($page, $summit->getExternalRegistrationFeedLastIngestDate());
@@ -692,11 +641,27 @@ final class RegistrationIngestionService
                 Log::debug(sprintf("RegistrationIngestionService::ingestSummit response %s", $response->__toString()));
 
                 foreach ($response as $index => $external_attendee) {
-                    $this->ingestExternalAttendee($summit_id, $index, $external_attendee, $feed);
+                    if (is_null($this->ingestExternalAttendee($summit_id, $index, $external_attendee, $feed)))
+                        ++$failed_attendees;
                 }
 
                 ++$page;
             } while ($has_more_items);
+
+            if ($failed_attendees > 0) {
+                // the next run asks the feed for the attendees changed since the last ingest date:
+                // that date is kept, so the ones left behind are asked for again
+                Log::warning
+                (
+                    sprintf
+                    (
+                        "RegistrationIngestionService::ingestSummit summit %s: %s attendee(s) could not be ingested, the last ingest date is not updated",
+                        $summit_id,
+                        $failed_attendees
+                    )
+                );
+                $shouldMarkProcess = false;
+            }
 
             $this->tx_service->transaction(function () use ($summit_id, $shouldMarkProcess) {
                 if ($shouldMarkProcess) {
@@ -724,9 +689,84 @@ final class RegistrationIngestionService
                     , $summit_id
                 )
             );
+
+            return $failed_attendees;
         } catch (Exception $ex) {
+            // the caller reports it: the job with the unsuccessful mail, ingestAllSummits in the log
             Log::warning(sprintf("error external feed for summit id %s", $summit->getId()));
+            throw $ex;
+        } finally {
+            $this->lock_service->releaseLock($lock_name, $lock_token);
+        }
+    }
+
+    /**
+     * The member of an e-mail. When there is none and the IDP has a user for that e-mail, that
+     * user is registered as a member.
+     *
+     * @param string $email
+     * @return Member|null
+     * @throws UniqueConstraintViolationException another ingestion registered the same user first.
+     * The failed insert closed the EntityManager, so this transaction cannot go on:
+     * ingestExternalAttendee runs it again and that run finds the member.
+     */
+    private function getMemberByEmailOrRegisterItFromTheIDP(string $email): ?Member
+    {
+        $member = $this->member_repository->getByEmail($email);
+        if (!is_null($member)) return $member;
+
+        // check if we have an external one
+        try {
+            Log::debug
+            (
+                sprintf
+                (
+                    "RegistrationIngestionService::ingestSummit member does not exist for email %s, trying to get it externally"
+                    , $email
+                )
+            );
+
+            $user = $this->member_service->checkExternalUser($email);
+            if (is_null($user)) return null;
+
+            // we have a user on idp
+            $external_id = $user['id'];
+            Log::debug
+            (
+                sprintf
+                (
+                    "RegistrationIngestionService::ingestSummit got external user %s for email %s",
+                    $external_id, $email
+                )
+            );
+
+            try {
+                // possible race condition
+                return $this->member_service->registerExternalUser
+                (
+                    new ExternalUserDTO
+                    (
+                        $external_id,
+                        $user['email'],
+                        $user['first_name'],
+                        $user['last_name'],
+                        boolval($user['active']),
+                        boolval($user['email_verified'])
+                    )
+                );
+            } catch (UniqueConstraintViolationException $ex) {
+                // not one to log and go on from: see @throws
+                throw $ex;
+            } catch (\Exception $ex) {
+                // race condition lost, try to get it
+                Log::warning($ex);
+                return $this->member_repository->getByExternalIdExclusiveLock(intval($external_id));
+            }
+        } catch (UniqueConstraintViolationException $ex) {
+            throw $ex;
+        } catch (Exception $ex) {
             Log::warning($ex);
         }
+        return null;
     }
 }

@@ -34,6 +34,7 @@ extends ExtraQuestionTypeValidationRulesFactory
                 'printable'   => 'sometimes|boolean',
                 'has_badge_feature_types' => 'sometimes|string|in:true,false',
                 'has_ticket_types'        => 'sometimes|string|in:true,false',
+                'external_id' => 'sometimes|nullable|string|max:255',
             ], $rules);
         }
 
@@ -42,6 +43,7 @@ extends ExtraQuestionTypeValidationRulesFactory
             'printable'   => 'sometimes|boolean',
             'has_badge_feature_types' => 'sometimes|string|in:true,false',
             'has_ticket_types'        => 'sometimes|string|in:true,false',
+            'external_id' => 'sometimes|nullable|string|max:255',
         ], $rules);
     }
 }

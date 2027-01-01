@@ -1,4 +1,4 @@
-FROM php:8.3-fpm
+FROM php:8.6-fpm
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG GITHUB_OAUTH_TOKEN

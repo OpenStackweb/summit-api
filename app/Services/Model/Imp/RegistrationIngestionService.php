@@ -561,14 +561,19 @@ final class RegistrationIngestionService
         });
 
         foreach ($summits as $summit) {
-            $this->ingestSummit($summit);
+            try {
+                $this->ingestSummit($summit);
+            } catch (Exception $ex) {
+                // the feed of one summit that fails does not stop the ingestion of the others
+                Log::warning($ex);
+            }
         }
     }
 
     /**
      * @param Summit $summit
      * @return int the number of attendees that could not be ingested
-     * @throws \Exception
+     * @throws \Exception the run as a whole failed ( no feed, no default badge type, the feed did not answer )
      */
     public function ingestSummit(Summit $summit): int
     {
@@ -667,10 +672,10 @@ final class RegistrationIngestionService
 
             return $failed_attendees;
         } catch (Exception $ex) {
+            // the caller reports it: the job with the unsuccessful mail, ingestAllSummits in the log
             Log::warning(sprintf("error external feed for summit id %s", $summit->getId()));
-            Log::warning($ex);
+            throw $ex;
         }
-        return 0;
     }
 
     /**

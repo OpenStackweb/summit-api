@@ -23,6 +23,8 @@ use App\Services\Model\IRegistrationIngestionService;
 use App\Models\Foundation\ExtraQuestions\ExtraQuestionTypeConstants;
 use App\Models\Foundation\Summit\EmailFlows\SummitEmailEventFlowType;
 use App\Models\Foundation\Summit\EmailFlows\SummitEmailFlowType;
+use App\Models\Foundation\Summit\ISummitExternalScheduleFeedType;
+use App\Models\Foundation\Summit\Registration\ISummitExternalRegistrationFeedType;
 use Database\Seeders\SummitEmailFlowTypeSeeder;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Bus;
@@ -67,6 +69,8 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
     private const NewBadgeFeature = 'NEW-FEATURE';
 
     private const ReportEmail = 'registration.ops@example.com';
+
+    private const FeedFailure = 'the feed failed on its second page';
 
     /** runs once, when the ingestion asks the IDP for the owner of the order: after it looked the order up and before it writes */
     private $after_the_order_lookup = null;
@@ -317,6 +321,85 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         Bus::assertNotDispatched(UnsuccessfulIIngestionEmail::class);
     }
 
+    public function testSummitIngestionReportsAFeedThatFails(): void
+    {
+        $former_date = $this->lastIngestDate();
+        $feed = $this->failOnTheSecondPage($this->feedThatFailsOnAnAnswer(), [
+            $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId, true),
+            $this->externalAttendee(self::OtherExternalAttendeeId, self::OtherExternalOrderId),
+        ]);
+
+        $failure = null;
+        try {
+            $this->ingestionServiceFor($feed)->ingestSummit(self::$summit);
+        } catch (\Exception $ex) {
+            $failure = $ex;
+        }
+
+        $this->assertNotNull($failure, 'the failure of the feed was not reported');
+        $this->assertEquals(self::FeedFailure, $failure->getMessage());
+        // the attendees of the page before the failure stay ingested ...
+        $this->assertEquals(1, $this->countOrders(self::OtherExternalOrderId));
+        // ... and the next run asks the feed for the same period again
+        $this->assertSame($former_date, $this->lastIngestDate());
+    }
+
+    public function testIngestionJobReportsAFeedThatFails(): void
+    {
+        $this->assertTheJobReportsAFailureFor($this->failOnTheSecondPage($this->feed(), [
+            $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId),
+        ]));
+    }
+
+    public function testIngestionJobReportsAFeedThatFailsAfterAnAttendeeCouldNotBeIngested(): void
+    {
+        $this->assertTheJobReportsAFailureFor($this->failOnTheSecondPage($this->feedThatFailsOnAnAnswer(), [
+            $this->externalAttendee(self::ExternalAttendeeId, self::ExternalOrderId, true),
+        ]));
+    }
+
+    public function testIngestionOfAllSummitsGoesOnAfterAFeedThatFails(): void
+    {
+        // what the repository asks of a summit to ingest it
+        foreach ([self::$summit, self::$summit2] as $summit) {
+            $summit->setApiFeedType(ISummitExternalScheduleFeedType::NoneType);
+            $summit->setExternalRegistrationFeedType(ISummitExternalRegistrationFeedType::Samsung);
+            $summit->setExternalRegistrationFeedApiKey('AN-API-KEY');
+            $summit->setExternalSummitId('AN-EXTERNAL-SUMMIT');
+        }
+        self::$em->flush();
+
+        $asked_summits = [];
+        $feed_factory = Mockery::mock(IExternalRegistrationFeedFactory::class);
+        $feed_factory->shouldReceive('build')->andReturnUsing(function ($summit) use (&$asked_summits) {
+            $asked_summits[] = $summit->getId();
+            throw new \RuntimeException(self::FeedFailure);
+        });
+        $this->app->singleton(IExternalRegistrationFeedFactory::class, function () use ($feed_factory) {
+            return $feed_factory;
+        });
+
+        App::make(IRegistrationIngestionService::class)->ingestAllSummits();
+
+        $this->assertContains(self::$summit->getId(), $asked_summits);
+        $this->assertContains(self::$summit2->getId(), $asked_summits);
+    }
+
+    /**
+     * @param IExternalRegistrationFeed|\Mockery\MockInterface $feed
+     */
+    private function assertTheJobReportsAFailureFor($feed): void
+    {
+        Bus::fake([SuccessfulIIngestionEmail::class, UnsuccessfulIIngestionEmail::class]);
+        $this->registerTheIngestionEmailEvents();
+        $this->ingestionServiceFor($feed);
+
+        App::call([new IngestSummitExternalRegistrationData(self::$summit->getId(), self::ReportEmail), 'handle']);
+
+        Bus::assertDispatched(UnsuccessfulIIngestionEmail::class, 1);
+        Bus::assertNotDispatched(SuccessfulIIngestionEmail::class);
+    }
+
     /**
      * @return IExternalRegistrationFeed|\Mockery\MockInterface
      */
@@ -338,9 +421,28 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
         return $feed;
     }
 
-    private function feedPage(array $external_attendees): IExternalRegistrationFeedResponse
+    /**
+     * The feed gives one page with these attendees and breaks when it is asked for the next one.
+     * @param IExternalRegistrationFeed|\Mockery\MockInterface $feed
+     * @return IExternalRegistrationFeed|\Mockery\MockInterface
+     */
+    private function failOnTheSecondPage($feed, array $external_attendees)
     {
-        return new class($external_attendees) extends \ArrayIterator implements IExternalRegistrationFeedResponse {
+        $feed->shouldReceive('getAttendees')->andReturnUsing(function ($page) use ($external_attendees) {
+            if ($page > 1) throw new \RuntimeException(self::FeedFailure);
+            return $this->feedPage($external_attendees, true);
+        });
+        return $feed;
+    }
+
+    private function feedPage(array $external_attendees, bool $has_more_items = false): IExternalRegistrationFeedResponse
+    {
+        return new class($external_attendees, $has_more_items) extends \ArrayIterator implements IExternalRegistrationFeedResponse {
+            public function __construct(array $external_attendees, private bool $has_more_items)
+            {
+                parent::__construct($external_attendees);
+            }
+
             public function hasData(): bool
             {
                 return $this->count() > 0;
@@ -348,7 +450,7 @@ final class RegistrationIngestionServiceTest extends ProtectedApiTestCase
 
             public function hasMoreItems(): bool
             {
-                return false;
+                return $this->has_more_items;
             }
 
             public function pageCount(): int

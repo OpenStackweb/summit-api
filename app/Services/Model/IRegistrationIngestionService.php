@@ -28,6 +28,7 @@ interface IRegistrationIngestionService
     /**
      * @param Summit $summit
      * @return int the number of attendees that could not be ingested
+     * @throws \Exception the run as a whole failed ( no feed, no default badge type, the feed did not answer )
      */
     public function ingestSummit(Summit $summit): int;
 
